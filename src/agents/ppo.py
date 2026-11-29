@@ -35,14 +35,17 @@ class PPOConfig:
     vf_coef: float = 0.5       # poids de la loss du critic
     max_grad_norm: float = 0.5
     normalize_adv: bool = True
+    dropout: float = 0.0       # E14
+    bc_pretrain_steps: int = 0  # E15 : pré-entraînement de l'acteur sur l'oracle (0 = non)
+    bc_cost_mult: float = 20.0  # lissage de l'oracle (voir agents/bc.py)
 
 
 class ActorCritic(nn.Module):
     """Tronc commun -> tête actor (logits des actions) + tête critic (V(s))."""
 
-    def __init__(self, obs_dim: int, n_actions: int, hidden: tuple):
+    def __init__(self, obs_dim: int, n_actions: int, hidden: tuple, dropout: float = 0.0):
         super().__init__()
-        self.body = mlp(obs_dim, hidden[-1], hidden[:-1], activation=nn.Tanh)
+        self.body = mlp(obs_dim, hidden[-1], hidden[:-1], activation=nn.Tanh, dropout=dropout)
         self.body.append(nn.Tanh())
         self.actor = nn.Linear(hidden[-1], n_actions)
         self.critic = nn.Linear(hidden[-1], 1)
@@ -63,12 +66,13 @@ class PPOAgent:
         self.obs_dim, self.n_actions, self.seed = obs_dim, n_actions, seed
         self.rng = np.random.default_rng(seed)
         torch.manual_seed(seed)
-        self.net = ActorCritic(obs_dim, n_actions, self.cfg.hidden)
+        self.net = ActorCritic(obs_dim, n_actions, self.cfg.hidden, self.cfg.dropout)
         self.optim = torch.optim.Adam(self.net.parameters(), lr=self.cfg.lr, eps=1e-5)
 
     # ------------------------------------------------------------------ actions
     @torch.no_grad()
     def policy(self, obs) -> np.ndarray:
+        self.net.eval()
         logits, _ = self.net(torch.as_tensor(flat_obs(obs)).unsqueeze(0))
         return torch.softmax(logits, dim=-1).squeeze(0).numpy()
 
@@ -78,6 +82,7 @@ class PPOAgent:
 
     @torch.no_grad()
     def _sample(self, obs: np.ndarray):
+        self.net.eval()
         logits, value = self.net(torch.as_tensor(obs).unsqueeze(0))
         dist = Categorical(logits=logits)
         action = dist.sample()
@@ -114,6 +119,7 @@ class PPOAgent:
         old_logp, advantages, returns = (torch.as_tensor(x) for x in (old_logp, advantages, returns))
         stats = []
         n = len(obs)
+        self.net.train()
         for _ in range(cfg.n_epochs):
             for idx in np.array_split(self.rng.permutation(n), max(1, n // cfg.batch_size)):
                 idx = torch.as_tensor(idx)
@@ -145,6 +151,10 @@ class PPOAgent:
         """Entraîne l'agent ; mêmes journaux que DQNAgent.train (+ entropie, KL, clip_frac)."""
         cfg = self.cfg
         ep_logs, upd_logs, eval_logs = [], [], []
+        if cfg.bc_pretrain_steps:
+            self.pretrain_on_oracle(env, cfg.bc_pretrain_steps)
+            if eval_env is not None:
+                eval_logs.append({"step": 0, **quick_eval(self, eval_env)})
         obs, _ = env.reset(seed=self.seed)
         obs = flat_obs(obs)
         ep_reward, ep, step, next_eval = 0.0, 0, 0, eval_every
@@ -192,6 +202,29 @@ class PPOAgent:
 
         return {"episodes": pd.DataFrame(ep_logs), "updates": pd.DataFrame(upd_logs),
                 "evals": pd.DataFrame(eval_logs)}
+
+    def pretrain_on_oracle(self, env, steps: int, batch_size: int = 256) -> None:
+        """E15 : Behavior Cloning de l'acteur sur l'oracle a posteriori (Session 6).
+
+        Le critic n'est pas touché ; PPO part ensuite d'une politique qui imite
+        l'oracle au lieu d'une politique uniforme. Labels calculés sur le train de l'env.
+        """
+        from .bc import oracle_dataset
+        base = env.unwrapped
+        obs, actions = oracle_dataset(base.df, list(base.positions), self.cfg.bc_cost_mult)
+        X, y = torch.as_tensor(obs), torch.as_tensor(actions)
+        counts = np.bincount(actions, minlength=self.n_actions).astype(float)
+        w = torch.as_tensor(np.where(counts > 0, counts.sum() / np.maximum(counts, 1) / self.n_actions, 0.0),
+                            dtype=torch.float32)
+        optim = torch.optim.Adam(self.net.parameters(), lr=1e-3)
+        self.net.train()
+        for _ in range(steps):
+            idx = torch.as_tensor(self.rng.integers(0, len(X), batch_size))
+            logits, _ = self.net(X[idx])
+            loss = nn.functional.cross_entropy(logits, y[idx], weight=w)
+            optim.zero_grad()
+            loss.backward()
+            optim.step()
 
     # ------------------------------------------------------------------ sauvegarde
     def save(self, path) -> None:

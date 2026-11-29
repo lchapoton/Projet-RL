@@ -116,6 +116,9 @@ def compute_metrics(hist: pd.DataFrame) -> dict:
         "turnover": float(pos.diff().abs().sum()),
         "total_reward": float(hist["reward"].sum()),
         "steps": len(hist) - 1,
+        # Part du temps passée dans la position la plus fréquente : ≥ 0,95 = agent
+        # « bloqué » sur une position fixe (diagnostic D10), sa décision ne dépend pas du marché.
+        "max_position_share": float(distribution.max()),
         "position_distribution": {float(k): round(float(v), 3) for k, v in distribution.items()},
     }
 

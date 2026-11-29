@@ -81,6 +81,44 @@ def make_drawdown_penalty_reward(scale: float = 100.0, weight: float = 0.01) -> 
     return reward
 
 
+def make_variance_penalty_reward(scale: float = 100.0, weight: float = 0.1) -> Callable:
+    """Reward ajusté du risque (E8 bis) : r - weight * r², avec r le log-rendement ×scale.
+
+    Version pas-à-pas d'un critère moyenne-variance : pénalise les grosses
+    variations de valeur (dans les deux sens), donc le levier et les shorts volatils.
+    """
+    def reward(history) -> float:
+        r = scale * log_return_reward(history)
+        return r - weight * r * r
+    return reward
+
+
+# Registre : permet de décrire un reward par (nom, paramètres), ce qui est
+# sérialisable (lancement en parallèle, journal des expériences).
+REWARDS = {
+    "log_return": lambda: log_return_reward,
+    "scaled": make_scaled_reward,
+    "turnover": make_turnover_penalty_reward,
+    "drawdown": make_drawdown_penalty_reward,
+    "variance": make_variance_penalty_reward,
+}
+
+
+def resolve_reward(spec) -> Callable:
+    """Callable -> inchangé ; "nom" ou ("nom", {params}) -> fonction de reward du registre."""
+    if callable(spec):
+        return spec
+    name, kwargs = (spec, {}) if isinstance(spec, str) else spec
+    return REWARDS[name](**kwargs)
+
+
+def describe_reward(spec) -> str:
+    if callable(spec):
+        return getattr(spec, "__name__", "custom")
+    name, kwargs = (spec, {}) if isinstance(spec, str) else spec
+    return name + ("(" + ", ".join(f"{k}={v}" for k, v in kwargs.items()) + ")" if kwargs else "")
+
+
 # =============================================================================
 # Environnements
 # =============================================================================
@@ -105,7 +143,7 @@ def make_env(df: pd.DataFrame,
         name=name,
         df=prepare_env_data(df),
         positions=positions,
-        reward_function=reward_function,
+        reward_function=resolve_reward(reward_function),
         trading_fees=C.TRADING_FEES,
         borrow_interest_rate=C.BORROW_INTEREST_RATE,
         max_episode_duration=max_episode_duration,

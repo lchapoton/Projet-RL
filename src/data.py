@@ -208,6 +208,27 @@ def add_extended_features(df: pd.DataFrame) -> pd.DataFrame:
 FEATURE_SETS = {"base": add_base_features, "extended": add_extended_features}
 
 
+def add_lagged_features(df: pd.DataFrame, lags: int, cols: list[str] | None = None) -> pd.DataFrame:
+    """Mémoire du passé (E4) : ajoute les valeurs des `lags` heures précédentes.
+
+    Équivalent causal du paramètre `windows` de l'env, sans son défaut : avec
+    `windows=N`, l'env démarre l'épisode à l'indice N-1, donc l'évaluation sur le
+    test ne couvrirait plus les 744 heures imposées. Ici les décalages sont
+    calculés sur les données (y compris le warm-up avant chaque période),
+    l'épisode garde sa longueur complète.
+    Par défaut on décale les features les plus informatives à court terme
+    (rendement, amplitude de la bougie, volume) plutôt que toutes.
+    """
+    df = df.copy()
+    if cols is None:
+        cols = [c for c in ("feature_close", "feature_high", "feature_low", "feature_volume")
+                if c in df.columns]
+    for lag in range(1, lags + 1):
+        for c in cols:
+            df[f"{c}_lag{lag}"] = df[c].shift(lag)
+    return df
+
+
 def feature_columns(df: pd.DataFrame) -> list[str]:
     """Colonnes lues par l'env (il prend toutes celles qui contiennent 'feature')."""
     return [c for c in df.columns if "feature" in c]
@@ -298,7 +319,7 @@ class Dataset:
 
 def load_dataset(feature_set: str = "base", normalize: bool = False,
                  train_years: float = C.DEFAULT_TRAIN_YEARS,
-                 synthetic: bool = False, verbose: bool = True) -> Dataset:
+                 synthetic: bool = False, verbose: bool = True, lags: int = 0) -> Dataset:
     """Point d'entrée unique : bougies -> features -> découpage -> (normalisation).
 
     train_years : durée de train+val avant le test (1 = consigne, 3 = expérience E16).
@@ -310,6 +331,8 @@ def load_dataset(feature_set: str = "base", normalize: bool = False,
     download_start = train_start - pd.Timedelta(days=C.WARMUP_DAYS)
     raw = load_raw(start=download_start, end=C.EVAL_END, synthetic=synthetic, verbose=verbose)
     df = FEATURE_SETS[feature_set](raw)
+    if lags:
+        df = add_lagged_features(df, lags)
     df = df.replace([np.inf, -np.inf], np.nan).dropna()
 
     def _slice(start, end):
@@ -332,4 +355,5 @@ def load_dataset(feature_set: str = "base", normalize: bool = False,
         normalizer = Normalizer().fit(train)
         train, val, train_full, test = (normalizer.transform(d) for d in (train, val, train_full, test))
 
-    return Dataset(train, val, train_full, test, feature_set, train_years, normalizer, unnormalized)
+    label = feature_set + (f"+lags{lags}" if lags else "")
+    return Dataset(train, val, train_full, test, label, train_years, normalizer, unnormalized)

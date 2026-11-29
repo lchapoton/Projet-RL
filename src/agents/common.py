@@ -6,11 +6,14 @@ import torch
 import torch.nn as nn
 
 
-def mlp(in_dim: int, out_dim: int, hidden: tuple = (64, 64), activation=nn.ReLU) -> nn.Sequential:
-    """Perceptron multicouche simple : in -> hidden... -> out."""
+def mlp(in_dim: int, out_dim: int, hidden: tuple = (64, 64), activation=nn.ReLU,
+        dropout: float = 0.0) -> nn.Sequential:
+    """Perceptron multicouche simple : in -> hidden... -> out (dropout optionnel, E14)."""
     layers, last = [], in_dim
     for h in hidden:
         layers += [nn.Linear(last, h), activation()]
+        if dropout > 0:
+            layers.append(nn.Dropout(dropout))
         last = h
     layers.append(nn.Linear(last, out_dim))
     return nn.Sequential(*layers)

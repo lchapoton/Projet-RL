@@ -114,3 +114,49 @@ def save_json(obj, path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w") as f:
         json.dump(_jsonable(obj), f, indent=2)
+
+
+def compare_experiments(ref: str, exp_ids, algos=("DQN", "PPO"), metric: str = "portfolio_return",
+                        path=C.RESULTS_DIR / "experiments_log.csv", stuck_threshold: float = 0.95,
+                        ref_runs: dict | None = None) -> pd.DataFrame:
+    """Compare des expériences à leur référence, run par run (même fold, même seed).
+
+    Pour chaque (expérience, algo) :
+    - mean / std : moyenne et écart-type de `metric` sur tous les runs (folds × seeds) ;
+    - delta : gain moyen apparié vs la référence (même fold et même seed) ;
+    - t : delta / erreur standard des écarts appariés. |t| < 1 : différence dans le bruit
+      des seeds, on ne la considère pas comme réelle (règle du plan, section 8) ;
+    - win_rate : part des (fold, seed) où l'expérience fait mieux que la référence ;
+    - stuck : part des runs bloqués sur une position (≥ 95 % du temps, diagnostic D10) ;
+    - sharpe, max_drawdown, n_trades : moyennes.
+    ref_runs : {algo: exp_id} si la référence est enregistrée sous un autre nom (R0 -> B1/B2).
+    """
+    df = read_log(path)
+    df = df[df["split"] == "val"]
+    if "max_position_share" not in df.columns:
+        df["max_position_share"] = df["position_distribution"].map(lambda s: max(json.loads(s).values()))
+    df["max_position_share"] = df["max_position_share"].fillna(
+        df["position_distribution"].map(lambda s: max(json.loads(s).values())))
+    ref_runs = ref_runs or {}
+    rows = []
+    for algo in algos:
+        ref_id = ref_runs.get(algo, ref)
+        base = df[(df["exp_id"] == ref_id) & (df["algo"] == algo)].set_index(["fold", "seed"])
+        for exp_id in [ref_id, *exp_ids]:
+            d = df[(df["exp_id"] == exp_id) & (df["algo"] == algo)].set_index(["fold", "seed"])
+            if d.empty:
+                continue
+            common = d.index.intersection(base.index)
+            diff = d.loc[common, metric] - base.loc[common, metric]
+            se = diff.std() / np.sqrt(len(diff)) if len(diff) > 1 else np.nan
+            rows.append({
+                "exp_id": exp_id, "algo": algo, "n_runs": len(d),
+                "mean": d[metric].mean(), "std": d[metric].std(),
+                "delta": diff.mean() if exp_id != ref_id else 0.0,
+                "t": diff.mean() / se if exp_id != ref_id and se and se > 0 else np.nan,
+                "win_rate": (diff > 0).mean() if exp_id != ref_id else np.nan,
+                "sharpe": d["sharpe"].mean(), "max_drawdown": d["max_drawdown"].mean(),
+                "n_trades": d["n_trades"].mean(),
+                "stuck": (d["max_position_share"] >= stuck_threshold).mean(),
+            })
+    return pd.DataFrame(rows).set_index(["algo", "exp_id"])

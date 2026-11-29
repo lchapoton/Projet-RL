@@ -13,7 +13,9 @@ src.utils.summarize_experiments() et src.utils.fold_table().
 """
 from __future__ import annotations
 
+import multiprocessing as mp
 import time
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass, field, is_dataclass
 from typing import Callable
 
@@ -23,12 +25,13 @@ from . import config as C
 from .agents.common import obs_dim
 from .agents.dqn import DQNAgent, DQNConfig
 from .agents.ppo import PPOAgent, PPOConfig
+from .agents.bc import BCAgent, BCConfig
 from .baselines import all_baselines
-from .envs import make_env
+from .envs import describe_reward, make_env
 from .evaluation import compute_metrics, run_episode
 from .utils import log_experiment, set_seed
 
-AGENTS = {"DQN": (DQNAgent, DQNConfig), "PPO": (PPOAgent, PPOConfig)}
+AGENTS = {"DQN": (DQNAgent, DQNConfig), "PPO": (PPOAgent, PPOConfig), "BC": (BCAgent, BCConfig)}
 
 
 @dataclass
@@ -49,8 +52,33 @@ def _describe_env_kwargs(env_kwargs: dict) -> dict:
     """Version lisible (JSON) des paramètres d'env : une fonction devient son nom."""
     out = {}
     for k, v in env_kwargs.items():
-        out[k] = getattr(v, "__name__", None) or getattr(v, "__qualname__", None) if callable(v) else v
+        out[k] = describe_reward(v) if k == "reward_function" else v
     return out
+
+
+def _train_one(job: dict) -> dict:
+    """Un run (fold, seed) : entraînement, évaluation sur la validation du fold, sauvegarde.
+
+    Fonction de niveau module pour pouvoir tourner dans un processus séparé.
+    Les rewards doivent alors être décrits par ("nom", {params}) (voir envs.REWARDS).
+    """
+    import torch
+    torch.set_num_threads(1)  # un cœur par run : on parallélise sur les runs
+    AgentCls, _ = AGENTS[job["algo"]]
+    set_seed(job["seed"])
+    env = make_env(job["train"], **job["env_kwargs"])
+    val_env = make_env(job["val"], **job["eval_kwargs"])
+    agent = AgentCls(obs_dim(env), env.action_space.n, job["agent_config"], seed=job["seed"])
+    t0 = time.time()
+    logs = agent.train(env, job["total_steps"], eval_env=val_env, eval_every=job["eval_every"],
+                       verbose=job["verbose"])
+    duration = time.time() - t0
+    hist = run_episode(agent, make_env(job["val"], **job["eval_kwargs"]))
+    if job["model_path"] is not None:
+        agent.save(job["model_path"])
+    return {"fold": job["fold"], "seed": job["seed"], "duration": duration,
+            "metrics": compute_metrics(hist), "logs": logs, "hist": hist,
+            "agent": agent if job["return_agent"] else None}
 
 
 def run_experiment(exp_id: str, algo: str, ds, agent_config=None, *,
@@ -62,7 +90,9 @@ def run_experiment(exp_id: str, algo: str, ds, agent_config=None, *,
                    reward_label: str | None = None,
                    notes: str = "",
                    save_models: bool = True,
-                   verbose: bool = False) -> ExperimentResult:
+                   verbose: bool = False,
+                   n_jobs: int = 1,
+                   folds: list | None = None) -> ExperimentResult:
     """Entraîne `algo` sur chaque fold walk-forward et chaque seed, évalue sur la validation du fold.
 
     ds          : Dataset de src.data.load_dataset (features, normalisation, train_years)
@@ -70,6 +100,9 @@ def run_experiment(exp_id: str, algo: str, ds, agent_config=None, *,
                   max_episode_duration, windows). La validation utilise toujours le reward
                   par défaut et un épisode complet, pour comparer tous les runs sur la même base.
     reward_label: nom lisible du reward pour le journal (sinon le nom de la fonction).
+    n_jobs      : nombre de runs en parallèle (1 = séquentiel, comme avant). En parallèle,
+                  passer les rewards sous la forme ("nom", {params}), ex. ("scaled", {"scale": 100}).
+    folds       : liste des folds à lancer (ex. ["fold1"]) ; None = les n_folds.
     """
     AgentCls, ConfigCls = AGENTS[algo]
     agent_config = agent_config or ConfigCls()
@@ -79,47 +112,58 @@ def run_experiment(exp_id: str, algo: str, ds, agent_config=None, *,
     log_config = {
         "agent": asdict(agent_config) if is_dataclass(agent_config) else agent_config,
         "env": _describe_env_kwargs(env_kwargs),
-        "reward": reward_label,
+        "reward": reward_label or (describe_reward(env_kwargs["reward_function"])
+                                   if "reward_function" in env_kwargs else None),
         "feature_set": ds.feature_set,
         "normalize": ds.normalizer is not None,
         "train_years": ds.train_years,
         "total_steps": total_steps,
     }
 
-    folds = ds.walk_forward(n_folds=n_folds)
     rows, out = [], ExperimentResult(exp_id, algo, pd.DataFrame())
     C.MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    run_dir = C.RESULTS_DIR / "runs" / f"{exp_id}_{algo}"
+    run_dir.mkdir(parents=True, exist_ok=True)
 
-    for k, fold in enumerate(folds, start=1):
+    jobs = []
+    for k, fold in enumerate(ds.walk_forward(n_folds=n_folds), start=1):
         fold_id = f"fold{k}"
+        if folds is not None and fold_id not in folds:
+            continue
         for seed in seeds:
-            set_seed(seed)
-            env = make_env(fold.train, **env_kwargs)
-            val_env = make_env(fold.val, **eval_kwargs)
-            agent = AgentCls(obs_dim(env), env.action_space.n, agent_config, seed=seed)
+            jobs.append({"algo": algo, "agent_config": agent_config, "fold": fold_id, "seed": seed,
+                         "train": fold.train, "val": fold.val, "env_kwargs": env_kwargs,
+                         "eval_kwargs": eval_kwargs, "total_steps": total_steps,
+                         "eval_every": eval_every, "verbose": verbose and n_jobs == 1,
+                         "return_agent": n_jobs == 1,
+                         "model_path": (C.MODELS_DIR / f"{exp_id}_{algo}_{fold_id}_seed{seed}.pt")
+                         if save_models else None})
 
-            t0 = time.time()
-            logs = agent.train(env, total_steps, eval_env=val_env, eval_every=eval_every, verbose=verbose)
-            duration = time.time() - t0
+    def _collect(r):
+        fold_id, seed, metrics = r["fold"], r["seed"], r["metrics"]
+        log_experiment(exp_id, algo, seed, log_config, metrics, split="val", fold=fold_id, notes=notes)
+        for name, frame in r["logs"].items():
+            frame.to_csv(run_dir / f"{fold_id}_seed{seed}_{name}.csv", index=False)
+        agent = r["agent"]
+        if agent is None and save_models:
+            agent = AgentCls.load(C.MODELS_DIR / f"{exp_id}_{algo}_{fold_id}_seed{seed}.pt")
+        rows.append({"fold": fold_id, "seed": seed, "train_minutes": r["duration"] / 60, **metrics})
+        out.logs[(fold_id, seed)] = r["logs"]
+        out.agents[(fold_id, seed)] = agent
+        out.histories[(fold_id, seed)] = r["hist"]
+        print(f"{exp_id} {algo} | {fold_id} seed {seed} | val : rendement {metrics['portfolio_return']:+.2%} "
+              f"(marché {metrics['market_return']:+.2%}) | trades {metrics['n_trades']} | "
+              f"pos. dominante {metrics['max_position_share']:.0%} | {r['duration'] / 60:.1f} min", flush=True)
 
-            hist = run_episode(agent, make_env(fold.val, **eval_kwargs))
-            metrics = compute_metrics(hist)
-            log_experiment(exp_id, algo, seed, log_config, metrics, split="val", fold=fold_id, notes=notes)
-            if save_models:
-                agent.save(C.MODELS_DIR / f"{exp_id}_{algo}_{fold_id}_seed{seed}.pt")
-            run_dir = C.RESULTS_DIR / "runs" / f"{exp_id}_{algo}"
-            run_dir.mkdir(parents=True, exist_ok=True)
-            for name, frame in logs.items():
-                frame.to_csv(run_dir / f"{fold_id}_seed{seed}_{name}.csv", index=False)
+    if n_jobs == 1:
+        for job in jobs:
+            _collect(_train_one(job))
+    else:
+        with ProcessPoolExecutor(max_workers=n_jobs, mp_context=mp.get_context("spawn")) as pool:
+            for r in pool.map(_train_one, jobs):
+                _collect(r)
 
-            rows.append({"fold": fold_id, "seed": seed, "train_minutes": duration / 60, **metrics})
-            out.logs[(fold_id, seed)] = logs
-            out.agents[(fold_id, seed)] = agent
-            out.histories[(fold_id, seed)] = hist
-            print(f"{exp_id} {algo} | {fold_id} seed {seed} | val : rendement {metrics['portfolio_return']:+.2%} "
-                  f"(marché {metrics['market_return']:+.2%}) | trades {metrics['n_trades']} | {duration / 60:.1f} min")
-
-    out.results = pd.DataFrame(rows)
+    out.results = pd.DataFrame(rows).sort_values(["fold", "seed"]).reset_index(drop=True)
     return out
 
 
