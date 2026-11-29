@@ -13,6 +13,9 @@ Règle : on ajoute une entrée à chaque décision, sans réécrire les ancienne
 | D5 | 29/11/2026 | Données | Durée d'entraînement configurable ; 1 an en baseline, 3 ans testé (E16) | Actif |
 | D6 | 29/11/2026 | Protocole | Comparer les modèles sur 3 mois de validation (walk-forward) | Actif |
 | D7 | 29/11/2026 | Analyse | Le nombre de trades est une métrique suivie à chaque run | Actif |
+| D8 | 29/11/2026 | Technique | Copier chaque observation avant de la stocker (bug de la librairie) | Actif |
+| D9 | 29/11/2026 | Protocole | Cadre commun des baselines DQN et PPO (même budget, mêmes données) | Actif |
+| D10 | 29/11/2026 | Analyse | Diagnostic des baselines : agents aveugles au marché → priorités E1, E3, E2 | Actif |
 
 ---
 
@@ -93,6 +96,63 @@ Règle : on ajoute une entrée à chaque décision, sans réécrire les ancienne
   L'agent aléatoire perd environ 10 % en un mois alors que le marché ne baisse que de 1,5 %. L'écart vient surtout des frais et du levier : il change de position presque à chaque heure.
 - **Décision** : `compute_metrics` renvoie `n_trades`, `turnover` et la répartition des positions, enregistrés à chaque run. Si les baselines DRL tradent beaucoup, l'expérience **E7** (pénalité de changement de position) devient prioritaire.
 - **Où** : `src/evaluation.py`, `src/utils.py` (`log_experiment`).
+
+## D8 — Copier les observations (bug de gym-trading-env)
+
+- **Constat** : l'observation renvoyée par l'env est une **vue** sur son tableau interne `_obs_array`, pas une copie. L'env réécrit ce tableau (position et position réelle) à chaque nouvel épisode. Test : une observation valait `[1, 1]` pour les deux features dynamiques ; après un `reset` et un pas, le **même objet** valait `[-1, -0,99]`.
+- **Conséquence si on l'ignore** : le replay buffer de DQN se corrompt en silence. D'anciennes transitions changent de contenu après coup, et l'agent apprend sur des états qui n'ont jamais existé.
+- **Décision** : `flat_obs` fait systématiquement une copie (`np.array(..., copy=True)`) avant tout stockage. Tous les agents passent par cette fonction.
+- **Où** : `src/agents/common.py`.
+
+## D9 — Cadre commun des baselines DQN et PPO
+
+- **Décision** : les deux baselines sont les versions « vanilla » du cours, entraînées dans exactement le même cadre :
+  - features de base du notebook fourni, **sans normalisation** ;
+  - reward par défaut (log-rendement) ;
+  - positions `[-1, 0, 0.5, 1, 2]` ;
+  - 1 an de données et des épisodes d'un an complet ;
+  - **160 000 pas** par run (environ 20 passages sur le train) ;
+  - 3 seeds × 3 folds walk-forward, soit 9 runs par algorithme.
+- **Pourquoi** : une baseline doit refléter le cours sans optimisation, sinon on ne peut pas mesurer ce que chaque changement apporte. Le même budget de pas pour les deux permet de les comparer équitablement.
+- **Hyperparamètres** :
+  - **DQN** : MLP 2×64, lr 1e-3, buffer 50k, batch 64, target toutes les 1 000 mises à jour, ε de 1 à 0,05 sur 50 % des pas, γ 0,99.
+  - **PPO** : MLP 2×64 tanh partagé, lr 3e-4, rollouts de 2 048 pas, 10 epochs, batch 64, clip 0,2, entropie 0,01, GAE λ 0,95, γ 0,99.
+- **Où** : `src/agents/dqn.py`, `src/agents/ppo.py`, `src/experiment.py`, notebooks 02 et 03.
+
+## D10 — Diagnostic des baselines : les agents sont aveugles au marché
+
+- **Résultats** (validation, moyenne sur 3 seeds, données réelles) :
+
+  | Agent | fold1 | fold2 | fold3 | Moyenne | Trades / mois |
+  | --- | --- | --- | --- | --- | --- |
+  | Marché (Buy & Hold) | −1,6 % | −2,9 % | −15,7 % | −6,7 % | 1 |
+  | Always Out | 0,0 % | 0,0 % | 0,0 % | 0,0 % | 0 |
+  | Random | −16,1 % | −9,9 % | −11,4 % | −12,5 % | 584 |
+  | **DQN (B1)** | −0,8 % | −0,6 % | +1,3 % | **0,0 %** | 3 |
+  | **PPO (B2)** | +0,5 % | +1,7 % | +7,9 % | **+3,4 %** | 0,7 |
+
+  À première vue, les deux agents battent le marché. **C'est trompeur.**
+- **Constat 1 — une seule position pour tout le mois** : sur 17 des 18 runs, l'agent garde la même position au moins 99,4 % du temps (le 18e : 94 %). Il a appris une position fixe : short, hors marché, à moitié ou entièrement long selon la seed. Son résultat n'est donc que le signe de cette position multiplié par la direction du marché. Comme les 3 mois de validation baissent, une position short ou hors marché paraît bonne.
+- **Constat 2 — la décision ne dépend pas de l'état du marché** : sur fold2, en fixant la position de départ, DQN choisit la même action dans 717 à 719 heures sur 719. Ses Q-values varient environ 5 fois moins entre états qu'entre actions (0,0002 contre 0,0005 à 0,0009). Pour PPO, la probabilité des actions varie environ 10 fois moins entre états qu'entre actions (0,01–0,02 contre 0,17–0,27).
+- **Constat 3 — énorme variance entre seeds** : sur fold3, PPO fait −7,9 % (seed 0) ou +15,7 % (seeds 1 et 2). Pendant l'entraînement, le résultat de validation de DQN saute entre +15 % et −31 % d'une évaluation à l'autre, selon la position fixe du moment.
+- **Constat 4 — le signal d'apprentissage est minuscule** :
+  - DQN termine avec une loss de 3e-5 et un Q moyen de 0,09.
+  - Le critic de PPO a une loss de 1e-5 à 1e-4.
+  - L'entropie de PPO reste entre 0,33 et 1,19 après 160 000 pas (1,61 = politique aléatoire) : en entraînement, l'agent change encore de position 1 100 à 4 900 fois par an, et son dernier épisode d'entraînement fait entre −57 % et +12 %, surtout à cause des frais.
+- **Interprétation** :
+  - Les rewards horaires (~0,003) sont trop petits pour produire des gradients utiles.
+  - Les features `open/high/low` valent toutes ≈ 1,00 ± 0,004, donc presque constantes pour le réseau, faute de normalisation.
+  - Avec seulement 5 features sur une heure, l'état ne contient pas d'information exploitable sur la tendance.
+  - Le seul « signal » appris est la tendance moyenne du train (−46 %), d'où le biais short ou hors marché, **dangereux pour le test (+21 %)**.
+- **Décision (priorités de la phase 4)** :
+  1. **E1** : mettre le reward à l'échelle (×100).
+  2. **E3** : normaliser les features (z-score sur le train).
+  3. **E2** : features multi-horizons (tendance, volatilité, momentum).
+  4. Puis **E5** (épisodes courts) et **E7** (pénalité de trading), et **E16** (3 ans de train) pour corriger le biais baissier.
+  
+  Nouveau critère de succès : un agent n'est « meilleur » que s'il bat la baseline en moyenne sur les 3 folds **et** que ses positions changent avec le marché (pas une position fixe).
+- **Pour la présentation** : c'est un excellent exemple de « résultat trompeur ». Les chiffres battent le marché, mais l'analyse du comportement montre qu'il n'y a pas de stratégie.
+- **Où** : notebooks 02 et 03 (sections 4 à 6), `results/experiments_log.csv` (B1, B2), `results/runs/`.
 
 ---
 

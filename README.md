@@ -8,11 +8,16 @@ Un agent de Deep RL choisit toutes les heures une position sur BTC/USDT dans [gy
 
 ## Installation
 
+Environnement dédié recommandé (évite les conflits avec les librairies d'Anaconda compilées pour NumPy 1.x) :
+
 ```bash
-python3.12 -m venv .venv
-source .venv/bin/activate        # Windows : .venv\Scripts\activate
+conda create -n projet-rl python=3.12 -y
+conda activate projet-rl
 pip install -r requirements.txt
+python -m ipykernel install --user --name projet-rl --display-name "Python (projet-rl)"
 ```
+
+Puis, dans VS Code, choisir le kernel **Python (projet-rl)** en haut à droite du notebook.
 
 Au premier lancement, les données sont téléchargées depuis l'API publique Binance (sans clé) et mises en cache dans `data/` (non versionné).
 
@@ -25,11 +30,20 @@ src/
   envs.py         make_env(), make_official_eval_env(), fonctions de reward
   evaluation.py   evaluate_agent (copie exacte du notebook) + métriques + graphiques
   baselines.py    Random, Buy & Hold, Always Out
-  utils.py        seeds, journal des expériences
+  utils.py        seeds, journal des expériences (log_experiment, summarize_experiments, fold_table)
+  experiment.py   run_experiment : entraîne un algo sur 3 folds × 3 seeds, évalue, enregistre
+  agents/
+    common.py     MLP, copie des observations, évaluation rapide
+    dqn.py        DQN (replay buffer, target network, ε-greedy ; option double_dqn)
+    ppo.py        PPO (actor-critic, GAE, clipping, entropie)
 notebooks/
-  01_data_env.ipynb   données, environnement, baselines naïves
+  01_data_env.ipynb       données, environnement, baselines naïves
+  02_baseline_dqn.ipynb   baseline DQN (B1)
+  03_baseline_ppo.ipynb   baseline PPO (B2)
 results/
-  experiments_log.csv une ligne par run (exp_id, algo, seed, métriques, config)
+  experiments_log.csv une ligne par run (exp_id, algo, fold, seed, métriques, config)
+  runs/               courbes d'apprentissage de chaque run (load_run_logs)
+models/               agents entraînés (.pt, non versionnés)
 eval/
   evaluation_results.csv   fichier à rendre
 Project_Instruction.ipynb  notebook fourni (non modifié)
@@ -51,6 +65,20 @@ metrics, history = evaluate(buy_and_hold(), env)
 # Validation sur 3 mois (walk-forward), voir DECISIONS.md D6
 for fold in ds.walk_forward(n_folds=3):
     ...  # entraîner sur fold.train, évaluer sur fold.val
+```
+
+Lancer une expérience (exemple : E1, reward ×100 sur PPO) :
+
+```python
+from src.experiment import run_experiment
+from src.agents.ppo import PPOConfig
+from src.envs import make_scaled_reward
+from src.utils import fold_table
+
+res = run_experiment("E1", "PPO", ds, PPOConfig(),
+                     env_kwargs={"reward_function": make_scaled_reward(100)},
+                     reward_label="log_return x100", notes="reward mis à l'échelle")
+fold_table("portfolio_return")   # compare E1 à la baseline B2 sur les 3 folds
 ```
 
 Un agent doit exposer `choose_action_eval(state) -> int` (indice dans `POSITIONS`).
