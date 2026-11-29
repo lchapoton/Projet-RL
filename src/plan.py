@@ -33,7 +33,12 @@ REFERENCE_DELTAS = {
     # Étape 1 (D13) : E1 et E3 gardés car ils débloquent les agents (stuck 100 % -> 17 % pour
     # DQN avec E1, 89 % -> 11 % pour PPO avec E3) ; E5 rejeté (aucun effet, agents bloqués).
     "R1": [{"env": {"reward_function": ("scaled", {"scale": 100})}}, {"data": {"normalize": True}}],
-    "R2": [],   # rempli après l'étape 2
+    # Étape 2 (D14) : les deux algorithmes divergent, la référence devient propre à chacun.
+    # PPO : E2 (features multi-horizons, t = 1,9) + E6a (sans levier, t = 1,2).
+    # DQN : E7b (pénalité de trading 0,2 ; t = 0,94, Sharpe -0,33 -> 0,71, trades /2), limite assumée.
+    "R2": {"PPO": [{"data": {"feature_set": "extended"}}, {"env": {"positions": [-1, 0, 1]}}],
+           "DQN": [{"env": {"reward_function": ("turnover", {"scale": 100, "penalty": 0.2})}}],
+           "BC": [{"data": {"feature_set": "extended"}}, {"env": {"positions": [-1, 0, 1]}}]},
     "R3": [],   # rempli après l'étape 3
 }
 
@@ -149,16 +154,22 @@ def _merge(cfg: dict, delta: dict) -> dict:
     return out
 
 
-def reference_config(ref: str) -> dict:
-    """Configuration complète d'une référence (R0 = BASE, puis deltas cumulés)."""
+def reference_config(ref: str, algo: str | None = None) -> dict:
+    """Configuration complète d'une référence pour un algo (R0 = BASE, puis deltas cumulés).
+
+    Une étape peut définir ses deltas pour tous les algos (liste) ou par algo (dict).
+    """
     order = list(REFERENCE_DELTAS)
     cfg = copy.deepcopy(BASE)
     for name in order[: order.index(ref) + 1]:
-        for delta in REFERENCE_DELTAS[name]:
+        deltas = REFERENCE_DELTAS[name]
+        if isinstance(deltas, dict):
+            deltas = deltas.get(algo, [])
+        for delta in deltas:
             cfg = _merge(cfg, delta)
     return cfg
 
 
-def experiment_config(exp_id: str) -> dict:
+def experiment_config(exp_id: str, algo: str | None = None) -> dict:
     exp = EXPERIMENTS[exp_id]
-    return _merge(reference_config(exp["ref"]), exp["delta"])
+    return _merge(reference_config(exp["ref"], algo), exp["delta"])

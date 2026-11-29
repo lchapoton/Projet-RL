@@ -15,3 +15,6 @@ __pycache__/
 venv/
 .DS_Store
 logs/
+
+# Courbes d'apprentissage par run (volumineuses, régénérées par scripts/run_phase4.py)
+results/runs/

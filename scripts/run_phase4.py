@@ -52,15 +52,16 @@ def main():
 
     for run_id in args.ids:
         if run_id in plan.REFERENCE_DELTAS:
-            cfg, algos, note = plan.reference_config(run_id), plan.BOTH, f"référence {run_id}"
+            algos, note = plan.BOTH, f"référence {run_id}"
         else:
             exp = plan.EXPERIMENTS[run_id]
-            cfg, algos = plan.experiment_config(run_id), exp["algos"]
-            note = f"{exp['label']} (vs {exp['ref']})"
-        ds = load_dataset(**cfg["data"], verbose=False)
+            algos, note = exp["algos"], f"{exp['label']} (vs {exp['ref']})"
         for algo in algos:
             if algo not in args.algos:
                 continue
+            cfg = (plan.reference_config(run_id, algo) if run_id in plan.REFERENCE_DELTAS
+                   else plan.experiment_config(run_id, algo))
+            ds = load_dataset(**cfg["data"], verbose=False)
             exp_id = plan.REFERENCE_RUNS.get(run_id, {}).get(algo, run_id)
             t0 = time.time()
             print(f"\n=== {exp_id} {algo} : {note}", flush=True)

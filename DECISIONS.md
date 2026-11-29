@@ -19,6 +19,7 @@ Règle : on ajoute une entrée à chaque décision, sans réécrire les ancienne
 | D11 | 29/11/2026 | Protocole | Validation sur 6 mois (dont 2 haussiers) au lieu de 3 ; complète D6 | Actif |
 | D12 | 29/11/2026 | Protocole | Optimisation par étapes : un changement à la fois sur une référence qui évolue | Actif |
 | D13 | 29/11/2026 | Analyse | Phase 3 (6 hypothèses) + étape 1 : R1 = reward ×100 + normalisation | Actif |
+| D14 | 30/11/2026 | Analyse | Étape 2 : R2 propre à chaque algo (PPO : features + sans levier ; DQN : pénalité de trading) | Actif |
 
 ---
 
@@ -211,6 +212,42 @@ Règle : on ajoute une entrée à chaque décision, sans réécrire les ancienne
 - **Lecture** : aucun changement seul ne passe le seuil t ≥ 1 sur le rendement. En revanche, E1 (pour DQN) et E3 (pour PPO) corrigent le défaut diagnostiqué : les agents ne sont plus bloqués, leurs décisions dépendent enfin du marché. Ils se mettent alors à trader beaucoup (100 à 200 fois par mois), et les frais mangent le gain : c'est exactement ce que visent E7 (pénalité de trading) et E2/E4 (meilleur état). E5 ne change rien tant que l'agent est bloqué.
 - **Décision** : **R1 = R0 + E1 + E3**. Les deux sont gardés malgré un rendement qui ne s'améliore pas encore : ils sont la condition pour que l'agent apprenne quelque chose (critère « non bloqué » de D10/D12), et chacun débloque un des deux algorithmes. E5 est rejeté sur R0 et re-testé sur R1 (E5r). Exception assumée au critère t ≥ 1 de D12, à expliquer en présentation.
 - **Où** : `src/plan.py` (`REFERENCE_DELTAS["R1"]`), `results/experiments_log.csv` (B1, B2, E1, E3, E5).
+
+## D14 — Étape 2 : état, actions, reward, horizon (vs R1)
+
+- **Résultats** (18 runs par ligne, gain apparié vs R1 ; en gras, les changements gardés) :
+
+  | Expérience | DQN gain | t | DQN Sharpe | DQN trades | PPO gain | t | PPO Sharpe | PPO trades |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | R1 (référence) | +0,7 % (niveau) | — | −0,33 | 413 | −0,3 % (niveau) | — | −0,50 | 229 |
+  | E2 features multi-horizons | −0,7 | −0,1 | −0,57 | 182 | **+6,1** | **1,9** | 1,77 | 104 |
+  | E4a mémoire 12 h | −8,0 | −1,9 | −1,86 | 478 | −3,2 | −1,4 | −1,29 | 412 |
+  | E4b mémoire 24 h | −13,4 | −2,9 | −2,92 | 482 | −4,5 | −1,8 | −1,60 | 456 |
+  | E5r épisodes 720 h | −3,7 | −0,7 | −1,46 | 414 | −1,9 | −0,9 | −0,94 | 232 |
+  | E6a positions [−1, 0, 1] | −0,8 | −0,2 | −0,32 | 371 | **+3,1** | **1,2** | 0,71 | 154 |
+  | E6b long only [0, 1] | −0,2 | −0,1 | −0,36 | 328 | +1,4 | 0,9 | 0,10 | 70 |
+  | E7a pénalité trading 0,05 | −4,6 | −0,9 | −1,41 | 369 | +2,0 | 0,8 | 1,45 | 49 |
+  | E7b pénalité trading 0,2 | **+3,6** | **0,9** | 0,71 | 187 | −3,5 | −1,6 | −0,03 | 2 |
+  | E8a pénalité drawdown | −4,5 | −1,0 | −0,86 | 448 | −0,6 | −0,2 | −0,13 | 20 |
+  | E8b moyenne-variance | +1,2 | 0,3 | −0,09 | 462 | +0,9 | 0,4 | 0,31 | 107 |
+  | E9a γ = 0,9 | −0,9 | −0,2 | −0,33 | 422 | +2,2 | 0,9 | 0,16 | 213 |
+  | E9b γ = 0,95 | −3,6 | −1,1 | −0,93 | 435 | −1,0 | −0,4 | −0,76 | 218 |
+  | E16 3 ans de train | −5,4 | −1,3 | −1,61 | 345 | −3,3 | −1,6 | −0,70 | 277 |
+
+- **Ce qui marche** :
+  - **PPO + features multi-horizons (E2)** : +6,1 points, Sharpe de −0,50 à 1,77, deux fois moins de trades. Confirme H4 : avec une information de tendance et de volatilité, la politique a quelque chose à exploiter.
+  - **PPO sans levier (E6a)** : +3,1 points, gagne 14 runs sur 18 (78 %), drawdown réduit. Confirme H5 : la position ×2 amplifie surtout le bruit et les frais.
+  - **DQN + forte pénalité de trading (E7b)** : trades divisés par 2, Sharpe de −0,33 à 0,71, gagne 67 % des runs. t = 0,94, juste sous le seuil : gardé, en le signalant (même logique que D13 : le changement corrige un défaut diagnostiqué, l'overtrading).
+- **Ce qui ne marche pas, et pourquoi** :
+  - **Mémoire (E4a/E4b)** : le pire résultat de l'étape, pour les deux algos. 53 et 101 entrées pour ~8 000 heures de train : le réseau apprend le bruit des heures passées (sur-apprentissage), et trade encore plus. L'information utile du passé est mieux résumée par quelques indicateurs (E2) que par l'historique brut.
+  - **3 ans de train (E16)** : rejette H6. Plus d'historique dégrade les deux algos. Les régimes de 2023-2025 (fortes hausses) ne ressemblent pas aux mois de validation ; la non-stationnarité l'emporte sur la quantité de données.
+  - **Épisodes de 720 h (E5r)** : toujours sans effet, voire négatif. L'agent voit déjà ~20 fois chaque heure du train ; changer le découpage n'apporte pas de diversité réelle.
+  - **Pénalités de risque (E8a/E8b)** : PPO se fige (94 % de runs bloqués avec la pénalité de drawdown) : rester dehors annule la pénalité. E8b réduit fortement le drawdown de PPO (2,9 % contre 12 %) mais sans gain de rendement.
+  - **Le même changement n'a pas le même effet selon l'algo** : la pénalité 0,2 aide DQN mais fige PPO (2 trades par mois, 100 % bloqués) ; à 0,05, c'est l'inverse. Les features E2 aident PPO mais pas DQN. PPO apprend une politique stochastique et lisse ; DQN prend l'argmax de Q-values bruitées et a besoin d'un frein plus fort au trading.
+- **Décision** : les références deviennent propres à chaque algorithme.
+  - **R2 (PPO)** = R1 + E2 + E6a. Leur combinaison est vérifiée par le run R2 lui-même.
+  - **R2 (DQN)** = R1 + E7b.
+- **Où** : `src/plan.py` (`REFERENCE_DELTAS["R2"]`, références par algo), `scripts/run_phase4.py`, `src/data.py` (warm-up allongé pour les features décalées).
 
 ---
 

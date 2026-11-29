@@ -328,7 +328,9 @@ def load_dataset(feature_set: str = "base", normalize: bool = False,
         raise ValueError(f"feature_set doit être dans {list(FEATURE_SETS)}")
 
     train_start = C.train_start_for(train_years)
-    download_start = train_start - pd.Timedelta(days=C.WARMUP_DAYS)
+    # Les features décalées (E4) allongent le warm-up de `lags` heures (arrondi au jour supérieur).
+    extra_days = -(-lags // 24) if lags else 0
+    download_start = train_start - pd.Timedelta(days=C.WARMUP_DAYS + extra_days)
     raw = load_raw(start=download_start, end=C.EVAL_END, synthetic=synthetic, verbose=verbose)
     df = FEATURE_SETS[feature_set](raw)
     if lags:

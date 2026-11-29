@@ -323,6 +323,33 @@ def bar(ref, exps, title, fname, algos=("DQN", "PPO")):
         md("## Étape 1 — signal, échelle et épisodes (référence R0 = baselines B1 / B2)"),
         code('show("R0", ["E1", "E3", "E5"])'),
         code('bar("R0", ["E1", "E3", "E5"], "Étape 1 vs baseline", "stage1.png")'),
+        md("""
+**Lecture (D13)** : aucun changement seul ne passe t ≥ 1 sur le rendement, mais E1 (DQN) et E3 (PPO)
+débloquent les agents (colonne `stuck`). Ils tradent alors beaucoup et les frais mangent le gain.
+→ **R1 = R0 + E1 + E3**.
+"""),
+        md("## Étape 2 — état, actions, reward, horizon (référence R1 = reward ×100 + normalisation)"),
+        code('STAGE2 = ["E2", "E4a", "E4b", "E5r", "E6a", "E6b", "E7a", "E7b", "E8a", "E8b", "E9a", "E9b", "E16"]\nshow("R1", STAGE2)'),
+        code('bar("R1", STAGE2, "Étape 2 vs R1", "stage2.png")'),
+        md("## Étape 3 — réglages propres à chaque algorithme (référence R2)"),
+        code('STAGE3_DQN = ["E10", "E11", "E10E11", "E14a", "E14b", "E14c"]\nshow("R2", STAGE3_DQN, algos=("DQN",))'),
+        code('STAGE3_PPO = ["E12a", "E12b", "E13a", "E13b", "E14a", "E14b", "E14c", "E17a", "E17b", "E15b"]\nshow("R2", STAGE3_PPO, algos=("PPO",))'),
+        md("## Récapitulatif : baseline → R1 → R2 → R3 sur les 6 mois"),
+        code('''
+from src.utils import read_log
+chain = {"DQN": ["B1", "R1", "R2", "R3"], "PPO": ["B2", "R1", "R2", "R3"]}
+rows = []
+for algo, ids in chain.items():
+    for e in ids:
+        d = log[(log.exp_id == e) & (log.algo == algo)]
+        if len(d):
+            rows.append({"algo": algo, "étape": e, "rendement moyen": d.portfolio_return.mean(),
+                         "std": d.portfolio_return.std(), "sharpe": d.sharpe.mean(),
+                         "max drawdown": d.max_drawdown.mean(), "trades / mois": d.n_trades.mean()})
+mk = log[log.algo == "Buy & Hold"].portfolio_return.mean()
+print(f"Buy & Hold moyen sur les 6 mois : {mk:+.2%}")
+pd.DataFrame(rows).set_index(["algo", "étape"])
+'''),
     ]
     return cells
 
