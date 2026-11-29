@@ -16,6 +16,9 @@ Règle : on ajoute une entrée à chaque décision, sans réécrire les ancienne
 | D8 | 29/11/2026 | Technique | Copier chaque observation avant de la stocker (bug de la librairie) | Actif |
 | D9 | 29/11/2026 | Protocole | Cadre commun des baselines DQN et PPO (même budget, mêmes données) | Actif |
 | D10 | 29/11/2026 | Analyse | Diagnostic des baselines : agents aveugles au marché → priorités E1, E3, E2 | Actif |
+| D11 | 29/11/2026 | Protocole | Validation sur 6 mois (dont 2 haussiers) au lieu de 3 ; complète D6 | Actif |
+| D12 | 29/11/2026 | Protocole | Optimisation par étapes : un changement à la fois sur une référence qui évolue | Actif |
+| D13 | 29/11/2026 | Analyse | Phase 3 (6 hypothèses) + étape 1 : R1 = reward ×100 + normalisation | Actif |
 
 ---
 
@@ -153,6 +156,61 @@ Règle : on ajoute une entrée à chaque décision, sans réécrire les ancienne
   Nouveau critère de succès : un agent n'est « meilleur » que s'il bat la baseline en moyenne sur les 3 folds **et** que ses positions changent avec le marché (pas une position fixe).
 - **Pour la présentation** : c'est un excellent exemple de « résultat trompeur ». Les chiffres battent le marché, mais l'analyse du comportement montre qu'il n'y a pas de stratégie.
 - **Où** : notebooks 02 et 03 (sections 4 à 6), `results/experiments_log.csv` (B1, B2), `results/runs/`.
+
+## D11 — Valider sur 6 mois, dont des mois de hausse (complète D6)
+
+- **Constat** : les 3 mois de validation de D6 **baissent tous** (−1,5 %, −2,9 %, −15,7 %). Le diagnostic D10 montre que les baselines apprennent une position fixe : sur ces 3 mois, une position short ou hors marché « gagne » mécaniquement. Choisir les modèles sur ces 3 mois favoriserait donc les politiques baissières, alors que le test monte (+21 %). Les 3 mois précédents sont différents :
+
+  | Fold | Mois de validation | Rendement BTC | Volatilité horaire |
+  | --- | --- | --- | --- |
+  | fold4 | 17/04 → 16/05/2026 | +4,3 % | 0,34 % |
+  | fold5 | 17/03 → 16/04/2026 | −0,2 % | 0,45 % |
+  | fold6 | 17/02 → 16/03/2026 | +8,7 % | 0,58 % |
+
+- **Décision** : on valide sur les **6 mois** qui précèdent le test (`n_folds=6`), soit 18 runs (6 mois × 3 seeds) par configuration. Le marché moyen sur ces 6 mois vaut −1,2 % (au lieu de −6,7 % sur 3 mois) : un agent bloqué sur une position ne peut plus gagner simplement grâce à la direction moyenne. Avec 1 an de données, le fold 6 n'a que 6 mois de train, ce qui est acceptable.
+- **Coût** : `run_experiment(..., n_jobs=7)` lance les runs en parallèle (un cœur chacun, résultats identiques au mode séquentiel, vérifié). Un run de 160 000 pas prend ~1,3 min ; une configuration complète (18 runs) ~4 min.
+- **Reproductibilité** : B1 et B2 ont été relancés sur les 6 folds avec ce protocole. Sur les folds 1-3, les chiffres diffèrent un peu de D10 (autre version de torch, autre nombre de threads) : en RL, le même seed ne donne pas le même résultat d'une machine à l'autre. On ne compare donc que des runs produits dans les mêmes conditions (journal commun, même machine).
+- **Où** : `src/experiment.py` (`n_jobs`), `scripts/run_phase4.py` (`N_FOLDS = 6`).
+
+## D12 — Plan d'optimisation par étapes
+
+- **Constat** : certaines modifications n'ont de sens qu'une fois le signal rendu exploitable. Par exemple, une pénalité de trading (E7) s'ajoute à un reward qu'il faut d'abord mettre à l'échelle (E1), et des features supplémentaires (E2) sont inutiles si elles ne sont pas normalisées (E3). Tester chaque idée isolément sur la baseline brute mesurerait surtout du bruit.
+- **Décision** : on avance par étapes. À chaque étape, chaque expérience change **une seule chose** par rapport à la même référence. Les changements qui améliorent la validation sont gardés et forment la référence suivante :
+  - **R0** = baselines B1 / B2. Étape 1 : E1 (reward ×100), E3 (normalisation), E5 (épisodes de 720 h).
+  - **R1** = R0 + changements gardés à l'étape 1. Étape 2 : état (E2, E4), actions (E6), reward (E7, E8), horizon (E9), durée de train (E16).
+  - **R2** = R1 + changements gardés à l'étape 2. Étape 3 : réglages propres à chaque algorithme (E10-E14, E17) et bonus oracle / BC (E15).
+  - **R3** = R2 + changements gardés à l'étape 3. On le confirme ensuite sur plus de seeds avant le rendu.
+- **Critère pour garder un changement** : le gain moyen apparié (même mois, même seed) est positif et sort du bruit des seeds (t ≥ 1, voir `compare_experiments`). On regarde aussi que le Sharpe et le drawdown ne se dégradent pas, et que l'agent ne reste pas bloqué sur une position (part `stuck`, critère de D10). Les échecs sont notés avec leur explication.
+- **Où** : `src/plan.py` (références et expériences), `scripts/run_phase4.py`, `src/utils.py` (`compare_experiments`), `notebooks/04b_experiments.ipynb`.
+
+## D13 — Phase 3 : hypothèses, puis étape 1 de l'optimisation
+
+- **Diagnostic sur 6 mois × 3 seeds** (`notebooks/04a_diagnostic.ipynb`, complète D10) :
+  - 100 % des runs DQN et 89 % des runs PPO restent ≥ 95 % du temps sur une seule position. Le rendement réel est corrélé à 0,98 (DQN) et 0,93 (PPO) avec « position dominante × rendement du marché » : aucune stratégie.
+  - Sur un mois de validation, l'argmax est la même action dans 99,7 % (DQN) à 100 % (PPO) des heures. Les Q-values de DQN varient de 0,0002 d'une heure à l'autre, contre 0,0012 d'une action à l'autre.
+  - La position fixe dépend de la seed et du mois (short, hors marché, 0,5, long ou levier) ; en validation pendant l'entraînement, le rendement varie de 16 points en moyenne pour DQN (jusqu'à 56) sur la 2e moitié de l'entraînement.
+  - Reward horaire : écart-type 4,7e-3, médiane |r| 2e-3. `open/high/low` ont un écart-type de 0,004 autour de 1.
+  - En entraînement, le dernier épisode (1 an) fait 1 400 (DQN) à 2 800 (PPO) trades en médiane, pour −42 % et −13 % de rendement médian : l'exploration paie les frais.
+- **Hypothèses** (tableau complet dans le notebook 04a, section 3) :
+  - **H1** signal trop faible → E1 ; **H2** échelles des features → E3 ; **H3** un seul long épisode → E5 ;
+  - **H4** pas d'information de tendance ni de mémoire → E2, E4 ;
+  - **H5** levier, short et frais → E6, E7, E8 ; **H6** une seule année de baisse en train → E16, E6b.
+- **Résultats de l'étape 1** (18 runs par ligne, gain apparié vs baseline) :
+
+  | Algo | Expérience | Rendement moyen | Gain | t | Trades / mois | Bloqués |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | DQN | B1 baseline | −2,2 % | — | — | 6 | 100 % |
+  | DQN | E1 reward ×100 | −1,5 % | +0,7 pt | 0,2 | 133 | **17 %** |
+  | DQN | E3 normalisation | −5,9 % | −3,7 pts | −1,5 | 101 | 39 % |
+  | DQN | E5 épisodes 720 h | −0,7 % | +1,5 pt | 0,9 | 4 | 100 % |
+  | PPO | B2 baseline | +0,9 % | — | — | 13 | 89 % |
+  | PPO | E1 reward ×100 | −0,2 % | −1,0 pt | −1,1 | 14 | 89 % |
+  | PPO | E3 normalisation | +3,1 % | +2,2 pts | 0,9 | 213 | **11 %** |
+  | PPO | E5 épisodes 720 h | +0,6 % | −0,3 pt | −0,1 | 4 | 83 % |
+
+- **Lecture** : aucun changement seul ne passe le seuil t ≥ 1 sur le rendement. En revanche, E1 (pour DQN) et E3 (pour PPO) corrigent le défaut diagnostiqué : les agents ne sont plus bloqués, leurs décisions dépendent enfin du marché. Ils se mettent alors à trader beaucoup (100 à 200 fois par mois), et les frais mangent le gain : c'est exactement ce que visent E7 (pénalité de trading) et E2/E4 (meilleur état). E5 ne change rien tant que l'agent est bloqué.
+- **Décision** : **R1 = R0 + E1 + E3**. Les deux sont gardés malgré un rendement qui ne s'améliore pas encore : ils sont la condition pour que l'agent apprenne quelque chose (critère « non bloqué » de D10/D12), et chacun débloque un des deux algorithmes. E5 est rejeté sur R0 et re-testé sur R1 (E5r). Exception assumée au critère t ≥ 1 de D12, à expliquer en présentation.
+- **Où** : `src/plan.py` (`REFERENCE_DELTAS["R1"]`), `results/experiments_log.csv` (B1, B2, E1, E3, E5).
 
 ---
 

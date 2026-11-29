@@ -30,7 +30,9 @@ BASE = {
 # de ce qui a été ajouté à chaque étape (mises à jour après chaque étape).
 REFERENCE_DELTAS = {
     "R0": [],
-    "R1": [],   # rempli après l'étape 1
+    # Étape 1 (D13) : E1 et E3 gardés car ils débloquent les agents (stuck 100 % -> 17 % pour
+    # DQN avec E1, 89 % -> 11 % pour PPO avec E3) ; E5 rejeté (aucun effet, agents bloqués).
+    "R1": [{"env": {"reward_function": ("scaled", {"scale": 100})}}, {"data": {"normalize": True}}],
     "R2": [],   # rempli après l'étape 2
     "R3": [],   # rempli après l'étape 3
 }
@@ -92,6 +94,9 @@ EXPERIMENTS = {
                 label="γ = 0,9", hypothesis="Horizon effectif 100 h trop long pour un signal horaire"),
     "E9b": dict(ref="R1", algos=BOTH, delta={"DQN": {"gamma": 0.95}, "PPO": {"gamma": 0.95}},
                 label="γ = 0,95", hypothesis="Idem"),
+    "E5r": dict(ref="R1", algos=BOTH, delta={"env": {"max_episode_duration": 720}},
+                label="Épisodes de 720 h (re-testé sur R1)",
+                hypothesis="E5 sans effet sur R0 car agents bloqués ; utile une fois l'agent réactif ?"),
     "E16": dict(ref="R1", algos=BOTH, delta={"data": {"train_years": 3}},
                 label="3 ans de train au lieu d'1",
                 hypothesis="Train = une seule année de baisse : biais short (H6)"),

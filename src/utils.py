@@ -133,6 +133,10 @@ def compare_experiments(ref: str, exp_ids, algos=("DQN", "PPO"), metric: str = "
     """
     df = read_log(path)
     df = df[df["split"] == "val"]
+    # Si une expérience a été relancée avec une config différente (ex. nouveaux champs
+    # de config), on ne garde que la config de son run le plus récent.
+    latest = df.sort_values("timestamp").groupby(["exp_id", "algo"])["config"].last()
+    df = df[df.apply(lambda r: r["config"] == latest[(r["exp_id"], r["algo"])], axis=1)]
     if "max_position_share" not in df.columns:
         df["max_position_share"] = df["position_distribution"].map(lambda s: max(json.loads(s).values()))
     df["max_position_share"] = df["max_position_share"].fillna(

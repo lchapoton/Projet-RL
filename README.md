@@ -31,15 +31,22 @@ src/
   evaluation.py   evaluate_agent (copie exacte du notebook) + métriques + graphiques
   baselines.py    Random, Buy & Hold, Always Out
   utils.py        seeds, journal des expériences (log_experiment, summarize_experiments, fold_table)
-  experiment.py   run_experiment : entraîne un algo sur 3 folds × 3 seeds, évalue, enregistre
+  experiment.py   run_experiment : entraîne un algo sur N folds × 3 seeds (en parallèle avec n_jobs)
+  plan.py         plan d'expériences de la phase 4 (références R0-R3, expériences E1-E17)
   agents/
     common.py     MLP, copie des observations, évaluation rapide
     dqn.py        DQN (replay buffer, target network, ε-greedy ; option double_dqn)
-    ppo.py        PPO (actor-critic, GAE, clipping, entropie)
+    ppo.py        PPO (actor-critic, GAE, clipping, entropie ; option pré-entraînement sur l'oracle)
+    bc.py         bonus E15 : oracle a posteriori (programmation dynamique) + Behavior Cloning
+scripts/
+  run_phase4.py       lance des expériences du plan en parallèle (python scripts/run_phase4.py E1 E3)
+  build_notebooks.py  régénère les notebooks 04a / 04b
 notebooks/
   01_data_env.ipynb       données, environnement, baselines naïves
   02_baseline_dqn.ipynb   baseline DQN (B1)
   03_baseline_ppo.ipynb   baseline PPO (B2)
+  04a_diagnostic.ipynb    phase 3 : diagnostic des baselines et hypothèses
+  04b_experiments.ipynb   phase 4 : résultats des expériences, étape par étape
 results/
   experiments_log.csv une ligne par run (exp_id, algo, fold, seed, métriques, config)
   runs/               courbes d'apprentissage de chaque run (load_run_logs)
@@ -80,6 +87,16 @@ res = run_experiment("E1", "PPO", ds, PPOConfig(),
                      reward_label="log_return x100", notes="reward mis à l'échelle")
 fold_table("portfolio_return")   # compare E1 à la baseline B2 sur les 3 folds
 ```
+
+Lancer les expériences de la phase 4 (6 mois de validation × 3 seeds, 7 runs en parallèle) :
+
+```bash
+python scripts/run_phase4.py R0                # baselines B1 / B2 sur les 6 folds
+python scripts/run_phase4.py E1 E3 E5          # étape 1 (voir src/plan.py)
+python scripts/run_phase4.py E10 --algos DQN --jobs 4
+```
+
+puis comparer dans `notebooks/04b_experiments.ipynb` (`compare_experiments("R0", ["E1", "E3", "E5"])`).
 
 Un agent doit exposer `choose_action_eval(state) -> int` (indice dans `POSITIONS`).
 
