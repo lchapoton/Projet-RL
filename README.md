@@ -41,6 +41,7 @@ src/
 scripts/
   run_phase4.py       lance des expériences du plan en parallèle (python scripts/run_phase4.py E1 E3)
   build_notebooks.py  régénère les notebooks 04a / 04b
+  final_train.py      phase 5 : entraînement final (ensemble 5 seeds) + eval/evaluation_results.csv
 notebooks/
   01_data_env.ipynb       données, environnement, baselines naïves
   02_baseline_dqn.ipynb   baseline DQN (B1)
@@ -97,6 +98,15 @@ python scripts/run_phase4.py E10 --algos DQN --jobs 4
 ```
 
 puis comparer dans `notebooks/04b_experiments.ipynb` (`compare_experiments("R0", ["E1", "E3", "E5"])`).
+
+Entraînement final et fichier de soumission (configuration retenue : PPO R3, voir `DECISIONS.md` D16) :
+
+```bash
+python scripts/final_train.py --dry-run   # vérification : train -> validation, ne touche pas au test (~2 min)
+python scripts/final_train.py             # train + validation -> test, écrit eval/evaluation_results.csv
+```
+
+Les modèles sont dans `models/final/R3_PPO/seed*.pt` (rechargeables avec `EnsembleAgent.load`).
 
 Un agent doit exposer `choose_action_eval(state) -> int` (indice dans `POSITIONS`).
 

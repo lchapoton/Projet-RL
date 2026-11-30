@@ -18,3 +18,5 @@ logs/
 
 # Courbes d'apprentissage par run (volumineuses, régénérées par scripts/run_phase4.py)
 results/runs/
+models/final*/
+eval/dry_run*
