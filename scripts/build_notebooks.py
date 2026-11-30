@@ -334,16 +334,59 @@ débloquent les agents (colonne `stuck`). Ils tradent alors beaucoup et les frai
         md("## Étape 3 — réglages propres à chaque algorithme (référence R2)"),
         code('STAGE3_DQN = ["E10", "E11", "E10E11", "E14a", "E14b", "E14c"]\nshow("R2", STAGE3_DQN, algos=("DQN",))'),
         code('STAGE3_PPO = ["E12a", "E12b", "E13a", "E13b", "E14a", "E14b", "E14c", "E17a", "E17b", "E15b"]\nshow("R2", STAGE3_PPO, algos=("PPO",))'),
+        md("""
+**Lecture (D15)** : Double DQN et PER n'aident pas (ensemble : t = −2,7) ; les gros réseaux tradent
+deux fois plus ; le **dropout** est le seul changement favorable aux deux algos (trades ÷ 2, Sharpe ↑).
+"""),
+        code('bar("R2", STAGE3_DQN, "Étape 3 DQN vs R2", "stage3_dqn.png", algos=("DQN",))'),
+        code('bar("R2", STAGE3_PPO, "Étape 3 PPO vs R2", "stage3_ppo.png", algos=("PPO",))'),
+        md("""
+## Confirmation des candidats sur 5 seeds × 6 mois = 30 runs
+
+Les candidats sont relancés avec des identifiants neufs (C*). C0p / C0d = R2 relancé (témoins).
+"""),
+        code('show("C0p", ["C1p", "C2p", "C3p", "C4p"], algos=("PPO",))'),
+        code('show("C0d", ["C1d"], algos=("DQN",))'),
+        md("""
+**Lecture (D15)** : avec 5 seeds, l'écart R2 PPO / E2 seul vu avec 3 seeds disparaît (bruit de seeds).
+→ **R3 = R2 + dropout 0,1** pour les deux algos (runs C1d / C1p).
+"""),
+        md("## Robustesse : R3 mois par mois contre Buy & Hold"),
+        code('''
+r3 = {a: log[(log.exp_id == e) & (log.algo == a)] for a, e in plan.REFERENCE_RUNS["R3"].items()}
+month = pd.DataFrame({f"{a} R3": d.groupby("fold").portfolio_return.mean() for a, d in r3.items()})
+month["Buy & Hold"] = r3["PPO"].groupby("fold").market_return.mean()
+for a, d in r3.items():
+    month[f"{a} bat B&H (part des seeds)"] = d.assign(w=d.portfolio_return > d.market_return).groupby("fold").w.mean()
+ax = month[["DQN R3", "PPO R3", "Buy & Hold"]].mul(100).plot.bar(figsize=(9, 3.6), color=["#c98a2b", "#2a7ab9", "#888888"])
+ax.axhline(0, color="k", lw=0.6); ax.set_ylabel("rendement du mois (%)"); ax.set_title("R3 vs Buy & Hold, mois de validation")
+plt.tight_layout(); plt.savefig(FIG / "robustness_months.png", bbox_inches="tight"); plt.show()
+month.round(3)
+'''),
+        code('''
+d, p_ = (r3[a].set_index(["fold", "seed"]).portfolio_return.sort_index() for a in ("DQN", "PPO"))
+diff = d - p_
+print(f"DQN − PPO : {diff.mean():+.2%}, t = {diff.mean() / diff.std() * np.sqrt(len(diff)):.2f}, DQN gagne {(diff > 0).mean():.0%} des paires")
+for a, s_ in (("DQN", d), ("PPO", p_)):
+    m = r3[a].set_index(["fold", "seed"]).market_return.sort_index()
+    print(f"{a} : médiane {s_.median():+.2%}, pire {s_.min():+.2%}, bat B&H {(s_ > m).mean():.0%}, runs perdants {(s_ < 0).mean():.0%}")
+'''),
+        md("""
+**Choix final (D16)** : **PPO R3**. L'avantage moyen de DQN n'est pas significatif et vient du mois de krach ;
+PPO est plus régulier (bat le marché 2 mois sur 3), avec un drawdown plus faible et sans levier.
+Il est ré-entraîné sur train + validation en ensemble de 5 seeds par `scripts/final_train.py`.
+"""),
         md("## Récapitulatif : baseline → R1 → R2 → R3 sur les 6 mois"),
         code('''
 from src.utils import read_log
-chain = {"DQN": ["B1", "R1", "R2", "R3"], "PPO": ["B2", "R1", "R2", "R3"]}
+# R3 = runs C1d / C1p (5 seeds) ; les autres étapes ont 3 seeds
+chain = {"DQN": ["B1", "R1", "R2", "C1d"], "PPO": ["B2", "R1", "R2", "C1p"]}
 rows = []
 for algo, ids in chain.items():
     for e in ids:
         d = log[(log.exp_id == e) & (log.algo == algo)]
         if len(d):
-            rows.append({"algo": algo, "étape": e, "rendement moyen": d.portfolio_return.mean(),
+            rows.append({"algo": algo, "étape": {"C1d": "R3", "C1p": "R3"}.get(e, e), "rendement moyen": d.portfolio_return.mean(),
                          "std": d.portfolio_return.std(), "sharpe": d.sharpe.mean(),
                          "max drawdown": d.max_drawdown.mean(), "trades / mois": d.n_trades.mean()})
 mk = log[log.algo == "Buy & Hold"].portfolio_return.mean()

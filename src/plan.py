@@ -39,11 +39,16 @@ REFERENCE_DELTAS = {
     "R2": {"PPO": [{"data": {"feature_set": "extended"}}, {"env": {"positions": [-1, 0, 1]}}],
            "DQN": [{"env": {"reward_function": ("turnover", {"scale": 100, "penalty": 0.2})}}],
            "BC": [{"data": {"feature_set": "extended"}}, {"env": {"positions": [-1, 0, 1]}}]},
-    "R3": [],   # rempli après l'étape 3
+    # Étape 3 + confirmation sur 5 seeds (D15) : seul le dropout 0,1 survit, pour les deux algos.
+    # DQN : +3,5 points, Sharpe 0,33 -> 0,93, trades /2 (C1d vs C0d). PPO : rendement égal,
+    # Sharpe 0,82 -> 0,98, trades 92 -> 52 (C1p vs C0p).
+    "R3": {"DQN": [{"DQN": {"dropout": 0.1}}], "PPO": [{"PPO": {"dropout": 0.1}}],
+           "BC": []},
 }
 
 # Identifiants des runs de référence dans le journal (B1/B2 = baselines de la phase 2).
-REFERENCE_RUNS = {"R0": {"DQN": "B1", "PPO": "B2"}}
+# R3 = configuration exacte de C1d / C1p (mêmes runs, 5 seeds), on ne la relance pas.
+REFERENCE_RUNS = {"R0": {"DQN": "B1", "PPO": "B2"}, "R3": {"DQN": "C1d", "PPO": "C1p"}}
 
 BOTH = ("DQN", "PPO")
 
@@ -141,6 +146,24 @@ EXPERIMENTS = {
     "E15b": dict(ref="R2", algos=("PPO",), delta={"PPO": {"bc_pretrain_steps": 3000}},
                  label="PPO dont l'acteur est pré-entraîné sur l'oracle",
                  hypothesis="Partir d'une politique informée plutôt qu'uniforme"),
+
+    # ---------------------------------------------------------------- confirmation de R3 (5 seeds, D15)
+    # Candidats issus de l'étape 3, relancés sur 5 seeds x 6 folds (30 runs) avec des
+    # identifiants neufs pour ne pas mélanger avec les runs à 3 seeds.
+    # Constat qui motive C3p/C4p : R2 PPO (E2 + E6a) = +1,0 % alors que E2 seul = +5,9 % :
+    # les deux changements ne s'additionnent pas.
+    "C0p": dict(ref="R2", algos=("PPO",), delta={}, label="R2 PPO (témoin, 5 seeds)", hypothesis="Témoin"),
+    "C1p": dict(ref="R2", algos=("PPO",), delta={"PPO": {"dropout": 0.1}},
+                label="R2 + dropout 0,1", hypothesis="E14c : seul changement à t > 1 sans hausse des trades"),
+    "C2p": dict(ref="R2", algos=("PPO",), delta={"PPO": {"dropout": 0.1, "hidden": (256, 256, 256)}},
+                label="R2 + dropout 0,1 + réseau 3×256", hypothesis="E14c + E14b (t = 1,0)"),
+    "C3p": dict(ref="R1", algos=("PPO",), delta={"data": {"feature_set": "extended"}, "PPO": {"dropout": 0.1}},
+                label="E2 seul (levier gardé) + dropout 0,1", hypothesis="E6a nuit une fois E2 ajouté ?"),
+    "C4p": dict(ref="R1", algos=("PPO",), delta={"data": {"feature_set": "extended"}},
+                label="E2 seul (témoin, 5 seeds)", hypothesis="Témoin de C3p"),
+    "C0d": dict(ref="R2", algos=("DQN",), delta={}, label="R2 DQN (témoin, 5 seeds)", hypothesis="Témoin"),
+    "C1d": dict(ref="R2", algos=("DQN",), delta={"DQN": {"dropout": 0.1}},
+                label="R2 DQN + dropout 0,1", hypothesis="E14c : Sharpe 0,71 -> 0,95, trades /2, mais t = 0,4"),
 }
 
 

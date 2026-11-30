@@ -249,6 +249,69 @@ Règle : on ajoute une entrée à chaque décision, sans réécrire les ancienne
   - **R2 (DQN)** = R1 + E7b.
 - **Où** : `src/plan.py` (`REFERENCE_DELTAS["R2"]`, références par algo), `scripts/run_phase4.py`, `src/data.py` (warm-up allongé pour les features décalées).
 
+## D15 — Étape 3 : réglages propres à chaque algorithme, confirmation sur 5 seeds, R3
+
+- **Constat (étape 3, 18 runs, vs R2)** : gain apparié en points de rendement, t, Sharpe, trades / mois.
+
+  | Expérience | DQN gain | t | Sharpe | trades | PPO gain | t | Sharpe | trades |
+  |---|---|---|---|---|---|---|---|---|
+  | R2 (référence) | 4,3 % | | 0,71 | 187 | 1,0 % | | 0,18 | 92 |
+  | E10 Double DQN | −3,0 | −0,7 | −0,25 | 169 | | | | |
+  | E11 PER | −1,3 | −0,2 | 0,00 | 206 | | | | |
+  | E10 + E11 | −9,4 | **−2,7** | −1,16 | 206 | | | | |
+  | E12a entropie 0 | | | | | −2,0 | −1,2 | −0,37 | 93 |
+  | E12b entropie 0,05 | | | | | +1,5 | 0,7 | 1,12 | 123 |
+  | E13a GAE λ 0,9 | | | | | +2,4 | 1,0 | 0,91 | 114 |
+  | E13b GAE λ 0,99 | | | | | −3,2 | −1,3 | −0,68 | 69 |
+  | E14a réseau 2×128 | −2,6 | −0,7 | 0,08 | 233 | +2,5 | 0,8 | 1,08 | 120 |
+  | E14b réseau 3×256 | −5,8 | −1,2 | −0,54 | 348 | +4,3 | 1,0 | 1,28 | 200 |
+  | E14c dropout 0,1 | +1,7 | 0,4 | **0,95** | **91** | +2,6 | **1,2** | 1,13 | **53** |
+  | E17a clip 0,1 | | | | | +0,7 | 0,3 | 0,33 | 106 |
+  | E17b rollouts 4 096 | | | | | +0,1 | 0,1 | 0,31 | 109 |
+  | E15b PPO pré-entraîné sur l'oracle | | | | | +2,0 | 0,8 | 0,71 | 96 |
+  | E15a Behavior Cloning (oracle) | | | | | 0,4 % en absolu, Sharpe 0,12, 32 trades | | | |
+
+- **Lecture** :
+  - **Les améliorations « classiques » de DQN n'aident pas ici.** Double DQN et PER corrigent des problèmes (sur-estimation, transitions rares) qui ne sont pas le facteur limitant : le signal est très bruité, et PER sur-échantillonne justement les grosses erreurs TD, c'est-à-dire le bruit. Les deux ensemble sont nettement pires (t = −2,7).
+  - **Plus de capacité = plus de trading.** Les gros réseaux tradent 2 fois plus (DQN 348 trades/mois) ; le gain apparent de PPO 3×256 vient avec un écart-type qui double.
+  - **Le dropout est le seul changement utile pour les deux algos** : il régularise (le train est une seule année, différente des mois de validation), divise les trades par 2 et améliore le Sharpe. Cohérent avec D14 : le problème principal est le sur-apprentissage du train, pas le sous-apprentissage.
+  - **Bonus offline RL (E15)** : imiter l'oracle a posteriori donne un agent très sobre (32 trades/mois) mais sans gain ; le pré-entraînement de PPO sur l'oracle donne +2 points, dans le bruit. L'oracle est trop « parfait » : ses décisions dépendent du futur, que les features ne prédisent que faiblement.
+- **Confirmation sur 5 seeds × 6 mois = 30 runs** (identifiants C*, pour ne pas mélanger avec les runs à 3 seeds) :
+
+  | Candidat | moyenne | std | t vs témoin | Sharpe | drawdown | trades |
+  |---|---|---|---|---|---|---|
+  | C0p R2 PPO (témoin) | 3,0 % | 8,8 | | 0,82 | 9,7 % | 92 |
+  | **C1p R2 + dropout** | **3,1 %** | 8,7 | 0,0 | **0,98** | 9,5 % | **52** |
+  | C2p R2 + dropout + 3×256 | 3,0 % | 10,5 | 0,0 | 0,69 | 9,4 % | 65 |
+  | C3p E2 seul (levier gardé) + dropout | 0,5 % | 10,6 | −1,1 | 0,48 | 10,8 % | 77 |
+  | C4p E2 seul (témoin) | 3,5 % | 14,3 | 0,2 | 1,05 | 12,2 % | 103 |
+  | C0d R2 DQN (témoin) | 2,6 % | 16,7 | | 0,33 | 17,1 % | 184 |
+  | **C1d R2 DQN + dropout** | **6,0 %** | 13,9 | 0,95 | **0,93** | 14,2 % | **89** |
+
+  - Avec 3 seeds, R2 PPO semblait bien pire que E2 seul (1,0 % contre 5,9 %). Avec 5 seeds, l'écart disparaît (3,0 % contre 3,5 %, t = 0,2) et R2 a 40 % de volatilité en moins : **c'était du bruit de seeds**. Leçon : 3 seeds suffisent pour éliminer les mauvaises idées, pas pour départager des configurations proches.
+  - Le gain de rendement de PPO 3×256 (E14b) ne se confirme pas.
+- **Décision** : **R3 = R2 + dropout 0,1** pour les deux algorithmes (`REFERENCE_DELTAS["R3"]`, runs C1d / C1p). Pour PPO le critère t ≥ 1 n'est pas atteint sur le rendement, mais le dropout est gardé car il améliore le Sharpe et réduit les trades de 44 % à rendement égal (moins exposé aux frais sur un mois inconnu).
+- **Où** : `src/plan.py` (E10-E17, C0p-C1d, R3), `src/agents/dqn.py` (PER, dropout), `src/agents/ppo.py` (dropout, pré-entraînement), `src/agents/bc.py` (oracle, BC), `notebooks/04b_experiments.ipynb`.
+
+## D16 — Choix final : PPO R3, ensemble de 5 seeds ré-entraîné sur train + validation
+
+- **Constat (30 runs appariés, R3)** :
+
+  | | moyenne | médiane | pire run | bat Buy & Hold | runs perdants | Sharpe | drawdown |
+  |---|---|---|---|---|---|---|---|
+  | DQN R3 | 6,0 % | 1,8 % | −19,5 % | 50 % | 43 % | 0,93 | 14,2 % |
+  | **PPO R3** | 3,1 % | 2,0 % | −19,3 % | **67 %** | **27 %** | 0,98 | **9,5 %** |
+
+  Écart DQN − PPO : +2,9 points, t = 0,87, DQN gagne 50 % des paires : pas significatif. Le surplus de DQN vient surtout du mois de krach (fold 3 : +20,7 % en moyenne grâce au short) ; sans ce mois, PPO fait mieux (5,3 % contre 3,1 %).
+- **Décision** : **PPO R3** pour l'évaluation finale : rendement médian identique, mais plus régulier (bat le marché 2 mois sur 3, moitié moins de runs perdants), drawdown plus faible, moitié moins de trades, et sans levier (positions [−1, 0, 1]). Sur un seul mois de test inconnu, on privilégie la régularité à la moyenne.
+- **Entraînement final** (`scripts/final_train.py`) :
+  - ré-entraînement sur **train + validation** (17/08/2025 → 16/08/2026), normalisation recalculée sur ces données uniquement ; le test n'est jamais vu avant l'évaluation ;
+  - **5 seeds combinées en ensemble** (moyenne des probabilités d'action) : l'écart-type entre seeds est du même ordre que le rendement moyen (D15), choisir « la meilleure seed » serait choisir de la chance ; l'ensemble réduit cette variance sans regarder le test ;
+  - même budget que les expériences (160 000 pas par seed) ;
+  - une seule exécution de `evaluate_agent` (copie exacte du notebook fourni) sur l'env de test configuré comme dans le notebook → `eval/evaluation_results.csv`.
+- **Vérification** : `python scripts/final_train.py --dry-run` refait tout le pipeline en entraînant sur le train seul et en évaluant sur la validation (`eval/dry_run_results.csv`).
+- **Où** : `scripts/final_train.py`, `src/plan.py` (R3).
+
 ---
 
 ## Modèle pour une nouvelle entrée
