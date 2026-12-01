@@ -278,6 +278,7 @@ class Dataset:
     train_years: float = C.DEFAULT_TRAIN_YEARS
     normalizer: Normalizer | None = None
     _unnormalized: pd.DataFrame | None = None  # train+val avant normalisation (pour les folds)
+    test_start: pd.Timestamp = C.EVAL_START    # début du test (fin des folds de validation)
 
     @property
     def features(self) -> list[str]:
@@ -304,7 +305,7 @@ class Dataset:
         start = base.index.min()
         folds = []
         for k in range(n_folds):
-            val_end = C.EVAL_START - pd.DateOffset(months=k * val_months)
+            val_end = self.test_start - pd.DateOffset(months=k * val_months)
             val_start = val_end - pd.DateOffset(months=val_months)
             train = base.loc[(base.index >= start) & (base.index < val_start)].copy()
             val = base.loc[(base.index >= val_start) & (base.index < val_end)].copy()
@@ -319,19 +320,26 @@ class Dataset:
 
 def load_dataset(feature_set: str = "base", normalize: bool = False,
                  train_years: float = C.DEFAULT_TRAIN_YEARS,
-                 synthetic: bool = False, verbose: bool = True, lags: int = 0) -> Dataset:
+                 synthetic: bool = False, verbose: bool = True, lags: int = 0,
+                 test_start=None, test_end=None) -> Dataset:
     """Point d'entrée unique : bougies -> features -> découpage -> (normalisation).
 
     train_years : durée de train+val avant le test (1 = consigne, 3 = expérience E16).
+    test_start / test_end : par défaut la période de test imposée (C.EVAL_START / C.EVAL_END).
+        Les changer ne sert qu'à l'analyse post-test (D17) : tout le découpage
+        (train, validation, folds) est alors décalé pour finir avant `test_start`.
     """
+    test_start = C.EVAL_START if test_start is None else pd.Timestamp(test_start, tz="UTC")
+    test_end = C.EVAL_END if test_end is None else pd.Timestamp(test_end, tz="UTC")
+    val_start = test_start - pd.DateOffset(months=1)
     if feature_set not in FEATURE_SETS:
         raise ValueError(f"feature_set doit être dans {list(FEATURE_SETS)}")
 
-    train_start = C.train_start_for(train_years)
+    train_start = test_start - pd.DateOffset(months=int(round(12 * train_years)))
     # Les features décalées (E4) allongent le warm-up de `lags` heures (arrondi au jour supérieur).
     extra_days = -(-lags // 24) if lags else 0
     download_start = train_start - pd.Timedelta(days=C.WARMUP_DAYS + extra_days)
-    raw = load_raw(start=download_start, end=C.EVAL_END, synthetic=synthetic, verbose=verbose)
+    raw = load_raw(start=download_start, end=test_end, synthetic=synthetic, verbose=verbose)
     df = FEATURE_SETS[feature_set](raw)
     if lags:
         df = add_lagged_features(df, lags)
@@ -340,14 +348,14 @@ def load_dataset(feature_set: str = "base", normalize: bool = False,
     def _slice(start, end):
         return df.loc[(df.index >= start) & (df.index < end)].copy()
 
-    train = _slice(train_start, C.VAL_START)
-    val = _slice(C.VAL_START, C.EVAL_START)
-    train_full = _slice(train_start, C.EVAL_START)
-    test = _slice(C.EVAL_START, C.EVAL_END)
+    train = _slice(train_start, val_start)
+    val = _slice(val_start, test_start)
+    train_full = _slice(train_start, test_start)
+    test = _slice(test_start, test_end)
 
     # Mêmes contrôles que le notebook : aucune heure manquante, aucun chevauchement.
-    validate_hourly(train_full, train_start, C.EVAL_START, "Train+val", verbose)
-    validate_hourly(test, C.EVAL_START, C.EVAL_END, "Test", verbose)
+    validate_hourly(train_full, train_start, test_start, "Train+val", verbose)
+    validate_hourly(test, test_start, test_end, "Test", verbose)
     assert train.index.max() < val.index.min(), "Train/val overlap"
     assert train_full.index.max() < test.index.min(), "Train/test overlap"
 
@@ -358,4 +366,4 @@ def load_dataset(feature_set: str = "base", normalize: bool = False,
         train, val, train_full, test = (normalizer.transform(d) for d in (train, val, train_full, test))
 
     label = feature_set + (f"+lags{lags}" if lags else "")
-    return Dataset(train, val, train_full, test, label, train_years, normalizer, unnormalized)
+    return Dataset(train, val, train_full, test, label, train_years, normalizer, unnormalized, test_start)

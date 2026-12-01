@@ -52,6 +52,9 @@ REFERENCE_RUNS = {"R0": {"DQN": "B1", "PPO": "B2"}, "R3": {"DQN": "C1d", "PPO": 
 
 BOTH = ("DQN", "PPO")
 
+# Fenêtre de l'analyse post-test (D17) : nouveau test 17/09 -> 01/12/2026, jamais vu.
+POST_TEST = {"test_start": "2026-09-17", "test_end": "2026-12-01"}
+
 EXPERIMENTS = {
     # ---------------------------------------------------------------- étape 1 (vs R0)
     "E1": dict(ref="R0", algos=BOTH,
@@ -164,6 +167,20 @@ EXPERIMENTS = {
     "C0d": dict(ref="R2", algos=("DQN",), delta={}, label="R2 DQN (témoin, 5 seeds)", hypothesis="Témoin"),
     "C1d": dict(ref="R2", algos=("DQN",), delta={"DQN": {"dropout": 0.1}},
                 label="R2 DQN + dropout 0,1", hypothesis="E14c : Sharpe 0,71 -> 0,95, trades /2, mais t = 0,4"),
+
+    # ---------------------------------------------------------------- analyse post-test (D17)
+    # Fait APRÈS l'évaluation officielle (−17,5 % contre +21,1 %), donc hors protocole de sélection.
+    # Tout est décalé d'un mois : les 6 mois de validation finissent le 17/09/2026 (le mois de test
+    # officiel, en hausse, devient le fold 1) et un nouveau test jamais vu sert d'évaluation :
+    # 17/09 -> 01/12/2026. Les trois scénarios sont fixés avant de lancer quoi que ce soit.
+    "SA": dict(ref="R3", algos=("PPO",), delta={"data": POST_TEST},
+               label="A : R3 PPO, 1 an de train (même recette, décalée)", hypothesis="Témoin"),
+    "SB": dict(ref="R3", algos=("PPO",), delta={"data": {**POST_TEST, "train_years": 2}},
+               label="B : R3 PPO, 2 ans de train (hausses, stagnations, baisses)",
+               hypothesis="1 an = −35 %, que des baisses ; 2 ans = +32 %, 10 mois en hausse, 8 plats, 6 en baisse (D5)"),
+    "SC": dict(ref="R3", algos=("PPO",), delta={"data": {**POST_TEST, "train_years": 2}, "env": {"positions": [0, 1]}},
+               label="C : B + long only [0, 1]",
+               hypothesis="Le short appris sur des baisses coûte cher quand le marché monte (H5, E6b)"),
 }
 
 
