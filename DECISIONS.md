@@ -312,6 +312,53 @@ Règle : on ajoute une entrée à chaque décision, sans réécrire les ancienne
 - **Vérification** : `python scripts/final_train.py --dry-run` refait tout le pipeline en entraînant sur le train seul et en évaluant sur la validation (`eval/dry_run_results.csv`).
 - **Où** : `scripts/final_train.py`, `src/plan.py` (R3).
 
+## D17 — Résultat du test officiel et analyse post-test sur un nouveau mois jamais vu
+
+- **Résultat officiel (inchangé, c'est celui du projet)** : PPO R3, ensemble de 5 seeds, test 17/08 → 16/09/2026 :
+  **−17,5 %** contre **+21,1 %** pour Buy & Hold (`eval/evaluation_results.csv`). L'agent est resté 60 % du temps
+  hors marché et 35 % short pendant une forte hausse. C'est le risque identifié dès D5 : train d'un an en baisse
+  (−35 %), et des mois de validation plats ou baissiers, qui ne pouvaient pas récompenser un agent capable de suivre une hausse.
+  Conformément à D1, ce fichier n'est pas modifié et aucun modèle n'est re-choisi sur ce mois.
+- **Pourquoi une analyse post-test** : comprendre si l'échec vient de la méthode ou du régime de marché, sans
+  choisir sur le test officiel. On utilise des données que personne n'avait regardées : **17/09 → 01/12/2026**
+  (« nouveau test », −21,9 % pour le marché : +6,9 %, puis −20,5 %, puis −7,8 % sur un demi-mois).
+- **Protocole** (`scripts/post_test_scenarios.py`, scénarios SA/SB/SC de `src/plan.py`) :
+  - tout est décalé d'un mois : les 6 mois de validation finissent le 17/09/2026, le mois du test officiel (en hausse) devient le fold 1 ;
+  - trois scénarios fixés à l'avance : **A** = même recette (1 an de train) ; **B** = 2 ans de train, choisis parce qu'ils contiennent
+    des hausses, des stagnations et des baisses (+32 %, 10 mois en hausse, 8 plats, 6 en baisse ; 1 an = −35 %, 3 ans = +188 %) ;
+    **C** = B en long only ; plus **A0** = le modèle rendu rejoué tel quel ;
+  - choix sur la validation, **écrit et commité avant de lancer le nouveau test** (`eval/post_test/validation_choice.md`, commit 3ef3b0e) ;
+  - les quatre scénarios sont évalués une fois et tous rapportés.
+- **Validation (30 runs)** : A +0,1 % ; B −1,9 % (t = −1,1) ; C −1,5 % (t = −0,9) → **A choisi**. C corrige le mois en hausse
+  (+0,5 % contre −16 % pour A) mais perd sur le mois de krach (−12,6 %).
+- **Nouveau test (ensemble de 5 seeds, position initiale 0)** :
+
+  | Scénario | nouveau test | 17/09-17/10 (+6,9 %) | 17/10-17/11 (−20,5 %) | 17/11-01/12 (−7,8 %) | Sharpe | drawdown | trades |
+  |---|---|---|---|---|---|---|---|
+  | Buy & Hold | −21,9 % | | | | | | |
+  | A0 modèle rendu | +14,7 % | −6,0 % | +8,1 % | +12,8 % | 1,96 | 13,7 % | 153 |
+  | **A (choisi)** | **+38,0 %** | +1,8 % | +13,5 % | +19,4 % | 4,92 | 5,5 % | 141 |
+  | B 2 ans | −5,9 % | +4,8 % | −10,6 % | +0,8 % | −0,82 | 25,5 % | 176 |
+  | C 2 ans long only | −7,7 % | +2,1 % | −10,6 % | +1,5 % | −1,15 | 22,5 % | 129 |
+
+  `evaluate_agent` (10 épisodes, position initiale aléatoire) donne les mêmes chiffres à 0,1 point près (`eval/post_test/*_results.csv`).
+- **Lecture** :
+  - **La sélection sur validation tient hors échantillon** : l'ordre prédit (A devant B et C) se retrouve sur le nouveau test.
+  - **Un train « équilibré » ne règle pas le problème** : B et C perdent moins que le marché mais perdent de l'argent ; comme E16,
+    ajouter de l'historique ancien (2024-2025, haussier) dégrade l'agent sur les mois récents. La non-stationnarité l'emporte.
+  - **L'agent est un agent de marché baissier** : il gagne quand le BTC baisse (short / hors marché) et rate les hausses
+    (le mois +6,9 % : −6,0 % pour A0, +1,8 % pour A). Le test officiel (+21 %) était le pire cas pour lui ; le nouveau test,
+    surtout baissier, le cas favorable. Le même modèle (A0) fait −17,5 % sur l'un et +14,7 % sur l'autre : **la performance
+    dépend d'abord du régime de marché**, pas seulement de la méthode.
+  - **Reproductibilité** : ré-entraîné sur une autre machine, le modèle rendu fait −9,5 % sur le mois officiel (contre −17,5 % chez
+    Léa) : même diagnostic, mais l'entraînement n'est pas identique au bit près d'une machine à l'autre ; l'écart reste dans la
+    dispersion entre seeds mesurée en D15 (écart-type ≈ 9 points).
+- **Limites** : un seul nouveau test de 2,5 mois, surtout baissier ; ces chiffres ne remplacent pas le résultat officiel et ne
+  prouvent pas que l'agent battrait le marché en hausse. Une suite naturelle : un agent qui détecte le régime (tendance longue en
+  entrée, ou un modèle par régime) plutôt qu'un seul agent entraîné sur un régime.
+- **Où** : `src/data.py` (`load_dataset(test_start, test_end)`), `src/plan.py` (SA/SB/SC), `scripts/post_test_scenarios.py`,
+  `eval/post_test/`, `results/figures/post_test_scenarios.png`.
+
 ---
 
 ## Modèle pour une nouvelle entrée

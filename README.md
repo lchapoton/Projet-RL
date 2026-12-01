@@ -108,6 +108,14 @@ python scripts/final_train.py             # train + validation -> test, écrit e
 
 Les modèles sont dans `models/final/R3_PPO/seed*.pt` (rechargeables avec `EnsembleAgent.load`).
 
+Analyse post-test (après le résultat officiel, voir `DECISIONS.md` D17) : trois scénarios évalués sur un nouveau
+test jamais vu (17/09 → 01/12/2026) :
+
+```bash
+python scripts/run_phase4.py SA SB SC --seeds 0 1 2 3 4   # validation (6 mois finissant le 17/09/2026)
+python scripts/post_test_scenarios.py                      # nouveau test -> eval/post_test/
+```
+
 Un agent doit exposer `choose_action_eval(state) -> int` (indice dans `POSITIONS`).
 
 ## Règles de travail
