@@ -1,0 +1,56 @@
+{
+  "ref": "R3",
+  "algo": "PPO",
+  "seeds": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "config": {
+    "data": {
+      "feature_set": "extended",
+      "normalize": true,
+      "train_years": 1,
+      "lags": 0
+    },
+    "env": {
+      "reward_function": [
+        "scaled",
+        {
+          "scale": 100
+        }
+      ],
+      "positions": [
+        -1,
+        0,
+        1
+      ]
+    },
+    "DQN": {},
+    "PPO": {
+      "dropout": 0.1
+    },
+    "BC": {},
+    "total_steps": 160000,
+    "bc_steps": 20000
+  },
+  "metrics": {
+    "portfolio_return": -0.17462532796364916,
+    "market_return": 0.21120453851183618,
+    "excess_return": -0.38582986647548534,
+    "sharpe": -5.522046678416651,
+    "max_drawdown": 0.2364432060248145,
+    "n_trades": 46,
+    "turnover": 48.0,
+    "total_reward": -0.191917847818563,
+    "steps": 743,
+    "max_position_share": 0.603494623655914,
+    "position_distribution": {
+      "-1.0": 0.345,
+      "0.0": 0.603,
+      "1.0": 0.051
+    }
+  }
+}

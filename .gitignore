@@ -1,0 +1,23 @@
+# Données téléchargées (chacun les régénère avec src/data.py)
+data/
+*.pkl
+
+# Logs de rendu et modèles lourds
+render_logs/
+eval/render_logs/
+models/*.pt
+
+# Python / Jupyter
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.venv/
+venv/
+.DS_Store
+logs/
+
+# Courbes d'apprentissage par run (volumineuses, régénérées par scripts/run_phase4.py)
+results/runs/
+models/final*/
+eval/dry_run*
+models/post_test/
