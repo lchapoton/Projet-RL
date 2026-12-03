@@ -1,6 +1,6 @@
-"""Agents de référence (pas de RL) : ce que nos agents DRL doivent battre.
+"""Reference agents (no RL): what our DRL agents must beat.
 
-Tous exposent `choose_action_eval(state)`, comme demandé par la consigne.
+All expose `choose_action_eval(state)`, as required by the assignment.
 """
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from . import config as C
 
 
 class RandomAgent:
-    """Agent du notebook : position tirée au hasard à chaque heure."""
+    """The notebook's agent: a random position every hour."""
 
     def __init__(self, n_actions: int = len(C.POSITIONS), seed: int | None = None):
         self.n_actions = n_actions
@@ -21,11 +21,11 @@ class RandomAgent:
 
 
 class ConstantAgent:
-    """Garde toujours la même position (ex. 1 = Buy & Hold, 0 = hors marché)."""
+    """Always keeps the same position (e.g. 1 = Buy & Hold, 0 = out of the market)."""
 
     def __init__(self, position: float, positions: list = C.POSITIONS):
         if position not in positions:
-            raise ValueError(f"{position} n'est pas dans {positions}")
+            raise ValueError(f"{position} is not in {positions}")
         self.action = positions.index(position)
 
     def choose_action_eval(self, state):

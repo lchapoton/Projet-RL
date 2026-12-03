@@ -1,14 +1,14 @@
-"""Lancer une expérience complète : entraînement sur chaque fold × chaque seed, évaluation, journal.
+"""Run a full experiment: training on every fold × every seed, evaluation, logging.
 
     from src.experiment import run_experiment
     res = run_experiment("B1", "DQN", ds, DQNConfig(), total_steps=160_000)
-    res.results      # une ligne par (fold, seed) : métriques sur la validation
-    res.logs         # journaux d'entraînement par (fold, seed)
-    res.agents       # agents entraînés par (fold, seed)
+    res.results      # one row per (fold, seed): validation metrics
+    res.logs         # training logs per (fold, seed)
+    res.agents       # trained agents per (fold, seed)
 
-Chaque run est ajouté à results/experiments_log.csv (log_experiment) et le
-modèle est sauvegardé dans models/, les courbes d'apprentissage dans
-results/runs/<exp_id>_<algo>/ (load_run_logs pour les relire). Comparer ensuite avec
+Each run is appended to results/experiments_log.csv (log_experiment), the model is
+saved in models/, and the learning curves in results/runs/<exp_id>_<algo>/
+(load_run_logs reads them back). Then compare with
 src.utils.summarize_experiments() et src.utils.fold_table().
 """
 from __future__ import annotations
@@ -38,10 +38,10 @@ AGENTS = {"DQN": (DQNAgent, DQNConfig), "PPO": (PPOAgent, PPOConfig), "BC": (BCA
 class ExperimentResult:
     exp_id: str
     algo: str
-    results: pd.DataFrame                              # métriques validation par (fold, seed)
-    logs: dict = field(default_factory=dict)           # (fold, seed) -> journaux d'entraînement
+    results: pd.DataFrame                              # validation metrics per (fold, seed)
+    logs: dict = field(default_factory=dict)           # (fold, seed) -> training logs
     agents: dict = field(default_factory=dict)         # (fold, seed) -> agent
-    histories: dict = field(default_factory=dict)      # (fold, seed) -> historique de l'épisode de validation
+    histories: dict = field(default_factory=dict)      # (fold, seed) -> history of the validation episode
 
     def summary(self) -> pd.DataFrame:
         cols = ["portfolio_return", "market_return", "excess_return", "sharpe", "max_drawdown", "n_trades"]
@@ -49,7 +49,7 @@ class ExperimentResult:
 
 
 def _describe_env_kwargs(env_kwargs: dict) -> dict:
-    """Version lisible (JSON) des paramètres d'env : une fonction devient son nom."""
+    """Readable (JSON) version of the env parameters: a function becomes its name."""
     out = {}
     for k, v in env_kwargs.items():
         out[k] = describe_reward(v) if k == "reward_function" else v
@@ -57,13 +57,13 @@ def _describe_env_kwargs(env_kwargs: dict) -> dict:
 
 
 def _train_one(job: dict) -> dict:
-    """Un run (fold, seed) : entraînement, évaluation sur la validation du fold, sauvegarde.
+    """One run (fold, seed): training, evaluation on the fold's validation, saving.
 
-    Fonction de niveau module pour pouvoir tourner dans un processus séparé.
-    Les rewards doivent alors être décrits par ("nom", {params}) (voir envs.REWARDS).
+    Module-level function so it can run in a separate process.
+    Rewards must then be described as ("name", {params}) (see envs.REWARDS).
     """
     import torch
-    torch.set_num_threads(1)  # un cœur par run : on parallélise sur les runs
+    torch.set_num_threads(1)  # one core per run: we parallelise over runs
     AgentCls, _ = AGENTS[job["algo"]]
     set_seed(job["seed"])
     env = make_env(job["train"], **job["env_kwargs"])
@@ -93,16 +93,16 @@ def run_experiment(exp_id: str, algo: str, ds, agent_config=None, *,
                    verbose: bool = False,
                    n_jobs: int = 1,
                    folds: list | None = None) -> ExperimentResult:
-    """Entraîne `algo` sur chaque fold walk-forward et chaque seed, évalue sur la validation du fold.
+    """Trains `algo` on every walk-forward fold and every seed, evaluates on the fold's validation.
 
-    ds          : Dataset de src.data.load_dataset (features, normalisation, train_years)
-    env_kwargs  : paramètres de make_env pour l'ENTRAÎNEMENT (positions, reward_function,
-                  max_episode_duration, windows). La validation utilise toujours le reward
-                  par défaut et un épisode complet, pour comparer tous les runs sur la même base.
-    reward_label: nom lisible du reward pour le journal (sinon le nom de la fonction).
-    n_jobs      : nombre de runs en parallèle (1 = séquentiel, comme avant). En parallèle,
-                  passer les rewards sous la forme ("nom", {params}), ex. ("scaled", {"scale": 100}).
-    folds       : liste des folds à lancer (ex. ["fold1"]) ; None = les n_folds.
+    ds          : Dataset from src.data.load_dataset (features, normalisation, train_years)
+    env_kwargs  : make_env parameters for TRAINING (positions, reward_function,
+                  max_episode_duration, windows). Validation always uses the default
+                  reward and one full episode, so all runs are compared on the same basis.
+    reward_label: readable reward name for the log (otherwise the function name).
+    n_jobs      : number of runs in parallel (1 = sequential). In parallel, pass rewards
+                  as ("name", {params}), e.g. ("scaled", {"scale": 100}).
+    folds       : list of folds to run (e.g. ["fold1"]); None = all n_folds.
     """
     AgentCls, ConfigCls = AGENTS[algo]
     agent_config = agent_config or ConfigCls()
@@ -151,9 +151,9 @@ def run_experiment(exp_id: str, algo: str, ds, agent_config=None, *,
         out.logs[(fold_id, seed)] = r["logs"]
         out.agents[(fold_id, seed)] = agent
         out.histories[(fold_id, seed)] = r["hist"]
-        print(f"{exp_id} {algo} | {fold_id} seed {seed} | val : rendement {metrics['portfolio_return']:+.2%} "
-              f"(marché {metrics['market_return']:+.2%}) | trades {metrics['n_trades']} | "
-              f"pos. dominante {metrics['max_position_share']:.0%} | {r['duration'] / 60:.1f} min", flush=True)
+        print(f"{exp_id} {algo} | {fold_id} seed {seed} | val: return {metrics['portfolio_return']:+.2%} "
+              f"(market {metrics['market_return']:+.2%}) | trades {metrics['n_trades']} | "
+              f"dominant pos. {metrics['max_position_share']:.0%} | {r['duration'] / 60:.1f} min", flush=True)
 
     if n_jobs == 1:
         for job in jobs:
@@ -168,7 +168,7 @@ def run_experiment(exp_id: str, algo: str, ds, agent_config=None, *,
 
 
 def run_naive_baselines(ds, n_folds: int = 3, random_seeds=(0, 1, 2)) -> pd.DataFrame:
-    """Random, Buy & Hold, Always Out sur chaque fold (exp_id "B0"), pour comparer aux agents."""
+    """Random, Buy & Hold, Always Out on each fold (exp_id "B0"), to compare with the agents."""
     rows = []
     for k, fold in enumerate(ds.walk_forward(n_folds=n_folds), start=1):
         for name in ("Random", "Buy & Hold", "Always Out"):
@@ -177,13 +177,13 @@ def run_naive_baselines(ds, n_folds: int = 3, random_seeds=(0, 1, 2)) -> pd.Data
                 agent = all_baselines(seed=seed)[name]
                 metrics = compute_metrics(run_episode(agent, make_env(fold.val)))
                 log_experiment("B0", name, seed, {"feature_set": "base"}, metrics,
-                               split="val", fold=f"fold{k}", notes="baseline naïve")
+                               split="val", fold=f"fold{k}", notes="naive baseline")
                 rows.append({"fold": f"fold{k}", "algo": name, "seed": seed, **metrics})
     return pd.DataFrame(rows)
 
 
 def load_run_logs(exp_id: str, algo: str) -> dict:
-    """Relit les courbes d'apprentissage sauvegardées : {(fold, seed): {"episodes": df, ...}}."""
+    """Reads back the saved learning curves: {(fold, seed): {"episodes": df, ...}}."""
     run_dir = C.RESULTS_DIR / "runs" / f"{exp_id}_{algo}"
     out = {}
     for path in sorted(run_dir.glob("*.csv")):

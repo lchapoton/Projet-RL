@@ -1,17 +1,17 @@
-"""Lance des expériences du plan (src/plan.py) en parallèle et les enregistre dans le journal.
+"""Runs experiments of the plan (src/plan.py) in parallel and records them in the log.
 
-    python scripts/run_phase4.py R0                 # baselines B1/B2 sur les 6 folds
-    python scripts/run_phase4.py E1 E3 E5           # étape 1
+    python scripts/run_phase4.py R0                 # baselines B1/B2 on the 6 folds
+    python scripts/run_phase4.py E1 E3 E5           # step 1
     python scripts/run_phase4.py R1 E2 E4a --algos PPO --jobs 6
 
-Un identifiant peut être une expérience (E...) ou une référence (R0, R1...).
-Chaque run écrit une ligne dans results/experiments_log.csv, ses courbes dans
-results/runs/<id>_<algo>/ et son modèle dans models/.
+An id can be an experiment (E...) or a reference (R0, R1...).
+Each run writes one row in results/experiments_log.csv, its curves in
+results/runs/<id>_<algo>/ and its model in models/.
 """
 import os
 
-# Un seul thread par processus (numpy/BLAS et torch) : on parallélise sur les runs.
-# Sans cela, chaque worker lance ses propres threads et la machine est sur-souscrite.
+# One thread per process (numpy/BLAS and torch): we parallelise over runs.
+# Otherwise each worker starts its own threads and the machine is oversubscribed.
 for _var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
              "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS"):
     os.environ.setdefault(_var, "1")
@@ -52,7 +52,7 @@ def main():
 
     for run_id in args.ids:
         if run_id in plan.REFERENCE_DELTAS:
-            algos, note = plan.BOTH, f"référence {run_id}"
+            algos, note = plan.BOTH, f"reference {run_id}"
         else:
             exp = plan.EXPERIMENTS[run_id]
             algos, note = exp["algos"], f"{exp['label']} (vs {exp['ref']})"
@@ -70,7 +70,7 @@ def main():
                            total_steps=steps, seeds=tuple(args.seeds),
                            n_folds=args.folds, env_kwargs=dict(cfg["env"]),
                            notes=note, n_jobs=args.jobs)
-            print(f"=== {exp_id} {algo} terminé en {(time.time() - t0) / 60:.1f} min", flush=True)
+            print(f"=== {exp_id} {algo} finished in {(time.time() - t0) / 60:.1f} min", flush=True)
 
 
 if __name__ == "__main__":

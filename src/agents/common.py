@@ -1,4 +1,4 @@
-"""Briques communes aux agents : réseau MLP, conversion d'observations, évaluation en cours d'entraînement."""
+"""Building blocks shared by the agents: MLP network, observation conversion, evaluation during training."""
 from __future__ import annotations
 
 import numpy as np
@@ -8,7 +8,7 @@ import torch.nn as nn
 
 def mlp(in_dim: int, out_dim: int, hidden: tuple = (64, 64), activation=nn.ReLU,
         dropout: float = 0.0) -> nn.Sequential:
-    """Perceptron multicouche simple : in -> hidden... -> out (dropout optionnel, E14)."""
+    """Simple multilayer perceptron: in -> hidden... -> out (optional dropout, E14)."""
     layers, last = [], in_dim
     for h in hidden:
         layers += [nn.Linear(last, h), activation()]
@@ -20,11 +20,11 @@ def mlp(in_dim: int, out_dim: int, hidden: tuple = (64, 64), activation=nn.ReLU,
 
 
 def flat_obs(obs) -> np.ndarray:
-    """COPIE et aplatit l'observation (aplatir sert si l'env est créé avec `windows`).
+    """COPIES and flattens the observation (flattening matters if the env uses `windows`).
 
-    La copie est indispensable : gym-trading-env renvoie une vue sur son tableau
-    interne `_obs_array`, qu'il réécrit (features dynamiques) à chaque épisode.
-    Stocker la vue dans un replay buffer corromprait les anciennes transitions.
+    The copy is essential: gym-trading-env returns a view on its internal
+    `_obs_array`, which it rewrites (dynamic features) at every episode.
+    Storing the view in a replay buffer would corrupt old transitions.
     """
     return np.array(obs, dtype=np.float32, copy=True).reshape(-1)
 
@@ -34,9 +34,9 @@ def obs_dim(env) -> int:
 
 
 def quick_eval(agent, env) -> dict:
-    """Un épisode complet en mode évaluation (greedy) : rendement et nombre de trades.
+    """One full episode in evaluation (greedy) mode: return and number of trades.
 
-    Sert à tracer la performance sur la validation pendant l'entraînement.
+    Used to track validation performance during training.
     """
     obs, _ = env.reset(seed=0)
     done = truncated = False

@@ -1,4 +1,4 @@
-"""Petits outils : seeds, journal des expériences, sauvegarde."""
+"""Small tools: seeds, experiment log, saving."""
 from __future__ import annotations
 
 import json
@@ -13,10 +13,10 @@ from . import config as C
 
 
 def set_seed(seed: int) -> None:
-    """Fixe toutes les sources d'aléatoire (Python, NumPy, PyTorch si installé).
+    """Sets every source of randomness (Python, NumPy, PyTorch if installed).
 
-    gym-trading-env utilise `np.random` (position initiale aléatoire, point de
-    départ des épisodes courts) : `np.random.seed` le rend reproductible.
+    gym-trading-env uses `np.random` (random initial position, start of short
+    episodes): `np.random.seed` makes it reproducible.
     """
     random.seed(seed)
     np.random.seed(seed)
@@ -42,12 +42,12 @@ def _jsonable(x):
 def log_experiment(exp_id: str, algo: str, seed: int, config: dict, metrics: dict,
                    split: str = "val", notes: str = "", fold: str = "fold1",
                    path=C.RESULTS_DIR / "experiments_log.csv") -> pd.DataFrame:
-    """Ajoute une ligne au journal commun des expériences (un run = une ligne).
+    """Adds one row to the shared experiment log (one run = one row).
 
-    exp_id : identifiant du plan d'expériences (ex. "B0" baseline, "E1", "E2"...).
-    Si le même run (exp_id, algo, seed, split, config) existe déjà, il est
-    remplacé : relancer un notebook ne crée pas de doublons.
-    fold : mois de validation du walk-forward ("fold1", "fold2", "fold3").
+    exp_id: id in the experiment plan (e.g. "B0" baseline, "E1", "E2"...).
+    If the same run (exp_id, algo, seed, split, config) already exists, it is
+    replaced: re-running a notebook creates no duplicates.
+    fold: walk-forward validation month ("fold1", "fold2", "fold3").
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     row = {
@@ -86,9 +86,9 @@ def read_log(path=C.RESULTS_DIR / "experiments_log.csv") -> pd.DataFrame:
 def summarize_experiments(path=C.RESULTS_DIR / "experiments_log.csv",
                           metrics=("portfolio_return", "excess_return", "sharpe", "max_drawdown", "n_trades"),
                           split: str = "val", folds=None) -> pd.DataFrame:
-    """Moyenne ± écart-type par (exp_id, algo), sur toutes les seeds et tous les folds.
+    """Mean ± std per (exp_id, algo), over all seeds and all folds.
 
-    folds : None = tous les folds présents ; sinon une liste, ex. ["fold1"].
+    folds: None = every fold present; otherwise a list, e.g. ["fold1"].
     """
     df = read_log(path)
     df = df[df["split"] == split]
@@ -102,11 +102,11 @@ def summarize_experiments(path=C.RESULTS_DIR / "experiments_log.csv",
 
 def fold_table(metric: str = "portfolio_return", path=C.RESULTS_DIR / "experiments_log.csv",
                split: str = "val") -> pd.DataFrame:
-    """Une ligne par (exp_id, algo), une colonne par fold (moyenne sur les seeds) + moyenne."""
+    """One row per (exp_id, algo), one column per fold (mean over seeds) + overall mean."""
     df = read_log(path)
     df = df[df["split"] == split]
     table = df.pivot_table(index=["exp_id", "algo"], columns="fold", values=metric, aggfunc="mean")
-    table["moyenne"] = table.mean(axis=1)
+    table["mean"] = table.mean(axis=1)
     return table
 
 
@@ -119,22 +119,22 @@ def save_json(obj, path) -> None:
 def compare_experiments(ref: str, exp_ids, algos=("DQN", "PPO"), metric: str = "portfolio_return",
                         path=C.RESULTS_DIR / "experiments_log.csv", stuck_threshold: float = 0.95,
                         ref_runs: dict | None = None) -> pd.DataFrame:
-    """Compare des expériences à leur référence, run par run (même fold, même seed).
+    """Compares experiments with their reference, run by run (same fold, same seed).
 
-    Pour chaque (expérience, algo) :
-    - mean / std : moyenne et écart-type de `metric` sur tous les runs (folds × seeds) ;
-    - delta : gain moyen apparié vs la référence (même fold et même seed) ;
-    - t : delta / erreur standard des écarts appariés. |t| < 1 : différence dans le bruit
-      des seeds, on ne la considère pas comme réelle (règle du plan, section 8) ;
-    - win_rate : part des (fold, seed) où l'expérience fait mieux que la référence ;
-    - stuck : part des runs bloqués sur une position (≥ 95 % du temps, diagnostic D10) ;
-    - sharpe, max_drawdown, n_trades : moyennes.
-    ref_runs : {algo: exp_id} si la référence est enregistrée sous un autre nom (R0 -> B1/B2).
+    For each (experiment, algo):
+    - mean / std: mean and std of `metric` over all runs (folds × seeds);
+    - delta: mean paired gain vs the reference (same fold and same seed);
+    - t: delta / standard error of the paired differences. |t| < 1: the difference is
+      within seed noise, so we do not treat it as real (plan rule, section 8);
+    - win_rate: share of (fold, seed) where the experiment beats the reference;
+    - stuck: share of runs stuck on one position (>= 95% of the time, diagnosis D10);
+    - sharpe, max_drawdown, n_trades: means.
+    ref_runs: {algo: exp_id} if the reference is logged under another name (R0 -> B1/B2).
     """
     df = read_log(path)
     df = df[df["split"] == "val"]
-    # Si une expérience a été relancée avec une config différente (ex. nouveaux champs
-    # de config), on ne garde que la config de son run le plus récent.
+    # If an experiment was re-run with a different config (e.g. new config
+    # fields), keep only the config of its most recent run.
     latest = df.sort_values("timestamp").groupby(["exp_id", "algo"])["config"].last()
     df = df[df.apply(lambda r: r["config"] == latest[(r["exp_id"], r["algo"])], axis=1)]
     if "max_position_share" not in df.columns:

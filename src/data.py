@@ -1,13 +1,13 @@
-"""Données : téléchargement Binance, features, découpage train / validation / test.
+"""Data: Binance download, features, train / validation / test split.
 
-Usage typique :
+Typical use:
 
     from src.data import load_dataset
-    ds = load_dataset(feature_set="base")      # ou "extended"
-    ds.train, ds.val, ds.test, ds.train_full   # DataFrames prêts pour l'env
+    ds = load_dataset(feature_set="base")      # or "extended"
+    ds.train, ds.val, ds.test, ds.train_full   # DataFrames ready for the env
 
-Le téléchargement reprend exactement la logique du notebook fourni
-(API publique Binance, vérification de chaque bougie horaire, cache .pkl).
+The download follows exactly the logic of the provided notebook
+(public Binance API, check of every hourly candle, .pkl cache).
 """
 from __future__ import annotations
 
@@ -28,10 +28,10 @@ OHLCV = ["open", "high", "low", "close", "volume"]
 
 
 # =============================================================================
-# 1. Téléchargement + validation (copie fidèle du notebook fourni)
+# 1. Download + validation (faithful copy of the provided notebook)
 # =============================================================================
 def validate_hourly(frame: pd.DataFrame, start, end, label: str, verbose: bool = True) -> None:
-    """Lève une erreur s'il manque une heure ou si une bougie est incohérente."""
+    """Raises an error if an hour is missing or a candle is inconsistent."""
     expected = pd.date_range(start, end, freq="h", inclusive="left")
     missing = expected.difference(frame.index)
     unexpected = frame.index.difference(expected)
@@ -53,7 +53,7 @@ def validate_hourly(frame: pd.DataFrame, start, end, label: str, verbose: bool =
 
 
 def _download_binance(start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
-    import certifi  # import local : seulement utile au téléchargement
+    import certifi  # local import: only needed for the download
 
     rows = []
     cursor = int(start.timestamp() * 1000)
@@ -80,15 +80,15 @@ def _download_binance(start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
 
 
 def make_synthetic_ohlcv(start, end, seed: int = 0) -> pd.DataFrame:
-    """Fausses bougies BTC (marche aléatoire), au même format que Binance.
+    """Fake BTC candles (random walk), in the same format as Binance.
 
-    UNIQUEMENT pour tester le code sans internet. Ne jamais l'utiliser pour
-    entraîner ou évaluer l'agent du rendu.
+    ONLY for testing the code without internet. Never use it to train or
+    evaluate the submitted agent.
     """
     rng = np.random.default_rng(seed)
     idx = pd.date_range(start, end, freq="h", inclusive="left")
     n = len(idx)
-    sub = 12  # 12 sous-pas par heure pour construire high / low
+    sub = 12  # 12 sub-steps per hour to build high / low
     log_ret = rng.normal(0.0, 0.006 / np.sqrt(sub), size=(n, sub))
     path = 60_000 * np.exp(np.cumsum(log_ret.ravel())).reshape(n, sub)
     close = path[:, -1]
@@ -104,7 +104,7 @@ def make_synthetic_ohlcv(start, end, seed: int = 0) -> pd.DataFrame:
 
 
 def _find_cache(start, end):
-    """Un fichier en cache qui couvre [start, end) (ex. un cache 3 ans sert aussi pour 1 an)."""
+    """A cached file covering [start, end) (e.g. a 3-year cache also serves 1 year)."""
     for path in sorted(C.DATA_DIR.glob("binance-BTCUSDT-1h-*-*.pkl")):
         try:
             _, _, _, s, e = path.stem.split("-")
@@ -118,11 +118,11 @@ def _find_cache(start, end):
 
 def load_raw(start=C.DOWNLOAD_START, end=C.EVAL_END, synthetic: bool = False,
              verbose: bool = True) -> pd.DataFrame:
-    """Bougies horaires brutes [start, end), depuis le cache si possible, sinon Binance."""
+    """Raw hourly candles [start, end), from the cache if possible, otherwise Binance."""
     if synthetic:
         df = make_synthetic_ohlcv(start, end)
         if verbose:
-            print("ATTENTION : données SYNTHÉTIQUES (test du code uniquement)")
+            print("WARNING: SYNTHETIC data (code testing only)")
         validate_hourly(df, start, end, "Synthetic data", verbose)
         return df
 
@@ -133,7 +133,7 @@ def load_raw(start=C.DOWNLOAD_START, end=C.EVAL_END, synthetic: bool = False,
         df = df.loc[(df.index >= start) & (df.index < end)]
     else:
         if verbose:
-            print(f"Téléchargement depuis Binance ({start:%Y-%m-%d} -> {end:%Y-%m-%d})...")
+            print(f"Downloading from Binance ({start:%Y-%m-%d} -> {end:%Y-%m-%d})...")
         df = _download_binance(start, end)
         df.to_pickle(C.DATA_DIR / f"binance-BTCUSDT-1h-{start:%Y%m%d}-{end:%Y%m%d}.pkl")
     validate_hourly(df, start, end, "Downloaded data", verbose)
@@ -141,10 +141,10 @@ def load_raw(start=C.DOWNLOAD_START, end=C.EVAL_END, synthetic: bool = False,
 
 
 # =============================================================================
-# 2. Features (toutes causales : uniquement le présent et le passé)
+# 2. Features (all causal: only the present and the past)
 # =============================================================================
 def add_base_features(df: pd.DataFrame) -> pd.DataFrame:
-    """Les 5 features du notebook fourni, à l'identique (= baseline)."""
+    """The 5 features of the provided notebook, unchanged (= baseline)."""
     df = df.copy()
     df["feature_close"] = df["close"].pct_change()
     df["feature_open"] = df["open"] / df["close"]
@@ -155,47 +155,47 @@ def add_base_features(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def add_extended_features(df: pd.DataFrame) -> pd.DataFrame:
-    """Features de base + tendance, volatilité, momentum, calendrier (expérience E2).
+    """Base features + trend, volatility, momentum, calendar (experiment E2).
 
-    La plus longue fenêtre fait 168 h (7 jours), d'où les 7 jours de warm-up.
+    The longest window is 168 h (7 days), hence the 7 days of warm-up.
     """
     df = add_base_features(df)
     close = df["close"]
     log_close = np.log(close)
     ret_1h = log_close.diff()
 
-    # Rendements passés sur plusieurs horizons (en log)
+    # Past returns over several horizons (log)
     for h in (6, 24, 72, 168):
         df[f"feature_ret_{h}h"] = log_close - log_close.shift(h)
 
-    # Volatilité réalisée
+    # Realised volatility
     df["feature_vol_24h"] = ret_1h.rolling(24).std()
     df["feature_vol_168h"] = ret_1h.rolling(168).std()
 
-    # Écart à la moyenne mobile
+    # Distance to the moving average
     for h in (24, 168):
         df[f"feature_dist_sma_{h}h"] = close / close.rolling(h).mean() - 1
 
-    # RSI 14 ramené dans [-1, 1]
+    # RSI 14 rescaled to [-1, 1]
     delta = close.diff()
     gain = delta.clip(lower=0).ewm(alpha=1 / 14, adjust=False).mean()
     loss = (-delta.clip(upper=0)).ewm(alpha=1 / 14, adjust=False).mean()
     rsi = 100 - 100 / (1 + gain / loss)
     df["feature_rsi_14"] = (rsi - 50) / 50
 
-    # MACD normalisé par le prix
+    # MACD normalised by price
     ema12 = close.ewm(span=12, adjust=False).mean()
     ema26 = close.ewm(span=26, adjust=False).mean()
     macd = (ema12 - ema26) / close
     df["feature_macd"] = macd
     df["feature_macd_signal"] = macd.ewm(span=9, adjust=False).mean()
 
-    # Amplitude de la bougie et volume relatif (log)
+    # Candle range and relative volume (log)
     df["feature_range"] = (df["high"] - df["low"]) / close
     log_vol = np.log1p(df["volume"])
     df["feature_volume_z"] = (log_vol - log_vol.rolling(168).mean()) / log_vol.rolling(168).std()
 
-    # Calendrier (cyclique)
+    # Calendar (cyclical)
     hour = df.index.hour
     dow = df.index.dayofweek
     df["feature_hour_sin"] = np.sin(2 * np.pi * hour / 24)
@@ -209,15 +209,15 @@ FEATURE_SETS = {"base": add_base_features, "extended": add_extended_features}
 
 
 def add_lagged_features(df: pd.DataFrame, lags: int, cols: list[str] | None = None) -> pd.DataFrame:
-    """Mémoire du passé (E4) : ajoute les valeurs des `lags` heures précédentes.
+    """Memory of the past (E4): adds the values of the previous `lags` hours.
 
-    Équivalent causal du paramètre `windows` de l'env, sans son défaut : avec
-    `windows=N`, l'env démarre l'épisode à l'indice N-1, donc l'évaluation sur le
-    test ne couvrirait plus les 744 heures imposées. Ici les décalages sont
-    calculés sur les données (y compris le warm-up avant chaque période),
-    l'épisode garde sa longueur complète.
-    Par défaut on décale les features les plus informatives à court terme
-    (rendement, amplitude de la bougie, volume) plutôt que toutes.
+    Causal equivalent of the env's `windows` parameter, without its flaw: with
+    `windows=N`, the env starts the episode at index N-1, so the test evaluation
+    would no longer cover the imposed 744 hours. Here the lags are computed on
+    the data (including the warm-up before each period), and the episode keeps
+    its full length.
+    By default we lag the most informative short-term features (return, candle
+    range, volume) rather than all of them.
     """
     df = df.copy()
     if cols is None:
@@ -230,16 +230,16 @@ def add_lagged_features(df: pd.DataFrame, lags: int, cols: list[str] | None = No
 
 
 def feature_columns(df: pd.DataFrame) -> list[str]:
-    """Colonnes lues par l'env (il prend toutes celles qui contiennent 'feature')."""
+    """Columns read by the env (it takes every column containing 'feature')."""
     return [c for c in df.columns if "feature" in c]
 
 
 # =============================================================================
-# 3. Normalisation (statistiques calculées sur le TRAIN uniquement)
+# 3. Normalisation (statistics computed on the TRAIN set only)
 # =============================================================================
 @dataclass
 class Normalizer:
-    """z-score par feature, appris sur le train puis appliqué partout (expérience E3)."""
+    """Per-feature z-score, fitted on train then applied everywhere (experiment E3)."""
     clip: float = 5.0
     mean: dict = field(default_factory=dict)
     std: dict = field(default_factory=dict)
@@ -258,11 +258,11 @@ class Normalizer:
 
 
 # =============================================================================
-# 4. Découpage
+# 4. Splits
 # =============================================================================
 @dataclass
 class Fold:
-    """Un découpage walk-forward : on entraîne sur `train`, on valide sur `val`."""
+    """One walk-forward split: train on `train`, validate on `val`."""
     name: str
     train: pd.DataFrame
     val: pd.DataFrame
@@ -270,15 +270,15 @@ class Fold:
 
 @dataclass
 class Dataset:
-    train: pd.DataFrame       # entraînement (sans le mois de validation)
-    val: pd.DataFrame         # validation : choix des modèles et hyperparamètres
-    train_full: pd.DataFrame  # train + val : pour ré-entraîner le modèle final
-    test: pd.DataFrame        # période imposée, utilisée UNE fois à la fin
+    train: pd.DataFrame       # training (without the validation month)
+    val: pd.DataFrame         # validation: choice of models and hyperparameters
+    train_full: pd.DataFrame  # train + val: to retrain the final model
+    test: pd.DataFrame        # imposed period, used ONCE at the end
     feature_set: str
     train_years: float = C.DEFAULT_TRAIN_YEARS
     normalizer: Normalizer | None = None
-    _unnormalized: pd.DataFrame | None = None  # train+val avant normalisation (pour les folds)
-    test_start: pd.Timestamp = C.EVAL_START    # début du test (fin des folds de validation)
+    _unnormalized: pd.DataFrame | None = None  # train+val before normalisation (for the folds)
+    test_start: pd.Timestamp = C.EVAL_START    # start of the test (end of the validation folds)
 
     @property
     def features(self) -> list[str]:
@@ -294,12 +294,12 @@ class Dataset:
         return pd.DataFrame(rows).set_index("split")
 
     def walk_forward(self, n_folds: int = 3, val_months: int = 1) -> list[Fold]:
-        """Validation sur plusieurs mois consécutifs avant le test (voir DECISIONS.md, D6).
+        """Validation on several consecutive months before the test (see DECISIONS.md, D6).
 
-        Fold 1 = la validation standard (17/07 -> 16/08/2026). Le fold k valide sur
-        le mois précédent et s'entraîne sur tout ce qui est avant. Aucun fold ne
-        voit le futur de sa validation. Si les données sont normalisées, les
-        statistiques sont recalculées sur le train de chaque fold.
+        Fold 1 = the standard validation (17/07 -> 16/08/2026). Fold k validates on
+        the previous month and trains on everything before it. No fold sees the
+        future of its validation. If the data is normalised, the statistics are
+        recomputed on each fold's training set.
         """
         base = self._unnormalized if self._unnormalized is not None else self.train_full
         start = base.index.min()
@@ -310,7 +310,7 @@ class Dataset:
             train = base.loc[(base.index >= start) & (base.index < val_start)].copy()
             val = base.loc[(base.index >= val_start) & (base.index < val_end)].copy()
             if len(train) < 24 * 30:
-                raise ValueError(f"Fold {k + 1} : moins d'un mois de train, réduire n_folds")
+                raise ValueError(f"Fold {k + 1}: less than one month of training, reduce n_folds")
             if self.normalizer is not None:
                 norm = Normalizer(clip=self.normalizer.clip).fit(train)
                 train, val = norm.transform(train), norm.transform(val)
@@ -322,21 +322,21 @@ def load_dataset(feature_set: str = "base", normalize: bool = False,
                  train_years: float = C.DEFAULT_TRAIN_YEARS,
                  synthetic: bool = False, verbose: bool = True, lags: int = 0,
                  test_start=None, test_end=None) -> Dataset:
-    """Point d'entrée unique : bougies -> features -> découpage -> (normalisation).
+    """Single entry point: candles -> features -> split -> (normalisation).
 
-    train_years : durée de train+val avant le test (1 = consigne, 3 = expérience E16).
-    test_start / test_end : par défaut la période de test imposée (C.EVAL_START / C.EVAL_END).
-        Les changer ne sert qu'à l'analyse post-test (D17) : tout le découpage
-        (train, validation, folds) est alors décalé pour finir avant `test_start`.
+    train_years: length of train+val before the test (1 = assignment, 3 = experiment E16).
+    test_start / test_end: by default the imposed test period (C.EVAL_START / C.EVAL_END).
+        Changing them is only for the post-test analysis (D17): the whole split
+        (train, validation, folds) is then shifted to end before `test_start`.
     """
     test_start = C.EVAL_START if test_start is None else pd.Timestamp(test_start, tz="UTC")
     test_end = C.EVAL_END if test_end is None else pd.Timestamp(test_end, tz="UTC")
     val_start = test_start - pd.DateOffset(months=1)
     if feature_set not in FEATURE_SETS:
-        raise ValueError(f"feature_set doit être dans {list(FEATURE_SETS)}")
+        raise ValueError(f"feature_set must be in {list(FEATURE_SETS)}")
 
     train_start = test_start - pd.DateOffset(months=int(round(12 * train_years)))
-    # Les features décalées (E4) allongent le warm-up de `lags` heures (arrondi au jour supérieur).
+    # Lagged features (E4) extend the warm-up by `lags` hours (rounded up to the day).
     extra_days = -(-lags // 24) if lags else 0
     download_start = train_start - pd.Timedelta(days=C.WARMUP_DAYS + extra_days)
     raw = load_raw(start=download_start, end=test_end, synthetic=synthetic, verbose=verbose)
@@ -353,7 +353,7 @@ def load_dataset(feature_set: str = "base", normalize: bool = False,
     train_full = _slice(train_start, test_start)
     test = _slice(test_start, test_end)
 
-    # Mêmes contrôles que le notebook : aucune heure manquante, aucun chevauchement.
+    # Same checks as the notebook: no missing hour, no overlap.
     validate_hourly(train_full, train_start, test_start, "Train+val", verbose)
     validate_hourly(test, test_start, test_end, "Test", verbose)
     assert train.index.max() < val.index.min(), "Train/val overlap"

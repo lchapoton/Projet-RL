@@ -1,19 +1,19 @@
-"""Phase 5 : entraînement final + génération de eval/evaluation_results.csv.
+"""Phase 5: final training + generation of eval/evaluation_results.csv.
 
-    python scripts/final_train.py --dry-run          # 1) vérification sur la validation (ne touche pas au test)
-    python scripts/final_train.py                    # 2) entraînement final + évaluation UNIQUE sur le test
+    python scripts/final_train.py --dry-run          # 1) check on validation (does not touch the test)
+    python scripts/final_train.py                    # 2) final training + SINGLE evaluation on the test
 
-Ce que fait le script (DECISIONS.md, D1 et D16) :
-1. Prend la configuration retenue (par défaut la référence finale de src/plan.py pour l'algo choisi).
-2. Ré-entraîne l'agent sur train + validation (17/08/2025 -> 16/08/2026), avec plusieurs seeds.
-   La normalisation est recalculée sur ces mêmes données, jamais sur le test.
-3. Combine les seeds en un ensemble (moyenne des probabilités pour PPO, des Q-values pour DQN) :
-   le résultat ne dépend plus d'une seed chanceuse, sans avoir à en choisir une en regardant le test.
-4. Lance UNE FOIS evaluate_agent (copie exacte du notebook) sur l'env de test configuré comme
-   dans le notebook fourni, et écrit eval/evaluation_results.csv.
+What the script does (DECISIONS.md, D1 and D16):
+1. Takes the chosen configuration (by default the final reference in src/plan.py for the chosen algo).
+2. Retrains the agent on train + validation (17/08/2025 -> 16/08/2026), with several seeds.
+   Normalisation is recomputed on that same data, never on the test.
+3. Combines the seeds into an ensemble (mean of probabilities for PPO, of Q-values for DQN):
+   the result no longer depends on a lucky seed, without picking one by looking at the test.
+4. Runs evaluate_agent ONCE (exact copy of the notebook) on the test env configured as in
+   the provided notebook, and writes eval/evaluation_results.csv.
 
-Mode --dry-run : même pipeline, mais entraîné sur le train seul et évalué sur la validation
-(fichier eval/dry_run_results.csv). À lancer d'abord pour vérifier que tout tourne.
+--dry-run mode: same pipeline, but trained on the training set only and evaluated on validation
+(file eval/dry_run_results.csv). Run it first to check that everything works.
 """
 import os
 
@@ -43,16 +43,16 @@ from src.evaluation import compute_metrics, evaluate_agent, run_episode  # noqa:
 from src.experiment import AGENTS  # noqa: E402
 from src.utils import save_json, set_seed  # noqa: E402
 
-# Choix final (D16) : mis à jour après l'étape 3 / la confirmation de R3.
+# Final choice (D16): updated after step 3 / the confirmation of R3.
 FINAL_REF = "R3"
 FINAL_ALGO = "PPO"
 
 
 class EnsembleAgent:
-    """Combine plusieurs agents entraînés avec des seeds différentes.
+    """Combines several agents trained with different seeds.
 
-    PPO : moyenne des probabilités d'action. DQN : moyenne des Q-values.
-    Autres : vote majoritaire. Expose choose_action_eval comme demandé par la consigne.
+    PPO: mean of action probabilities. DQN: mean of Q-values.
+    Others: majority vote. Exposes choose_action_eval as required by the assignment.
     """
 
     def __init__(self, agents: list):
@@ -82,7 +82,7 @@ class EnsembleAgent:
 
 
 def _train(job: dict):
-    """Entraîne un agent (un processus par seed). Aucun env d'évaluation pendant l'entraînement."""
+    """Trains one agent (one process per seed). No evaluation env during training."""
     torch.set_num_threads(1)
     AgentCls, _ = AGENTS[job["algo"]]
     set_seed(job["seed"])
@@ -90,21 +90,21 @@ def _train(job: dict):
     agent = AgentCls(obs_dim(env), env.action_space.n, job["agent_config"], seed=job["seed"])
     t0 = time.time()
     agent.train(env, job["total_steps"], eval_env=None, verbose=False)
-    print(f"  seed {job['seed']} entraînée en {(time.time() - t0) / 60:.1f} min", flush=True)
+    print(f"  seed {job['seed']} trained in {(time.time() - t0) / 60:.1f} min", flush=True)
     return agent
 
 
 def main():
-    from scripts.run_phase4 import agent_config  # même conversion de config que les expériences
+    from scripts.run_phase4 import agent_config  # same config conversion as the experiments
 
     p = argparse.ArgumentParser()
-    p.add_argument("--ref", default=FINAL_REF, help="référence de src/plan.py (R0..R3) ou expérience (E..)")
+    p.add_argument("--ref", default=FINAL_REF, help="reference in src/plan.py (R0..R3) or experiment (E..)")
     p.add_argument("--algo", default=FINAL_ALGO, choices=list(AGENTS))
     p.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2, 3, 4])
     p.add_argument("--jobs", type=int, default=5)
-    p.add_argument("--dry-run", action="store_true", help="train -> validation, ne touche pas au test")
-    p.add_argument("--render", action="store_true", help="sauvegarde aussi les logs de rendu (eval/render_logs)")
-    p.add_argument("--steps", type=int, default=None, help="surcharge du nombre de pas (tests rapides uniquement)")
+    p.add_argument("--dry-run", action="store_true", help="train -> validation, does not touch the test")
+    p.add_argument("--render", action="store_true", help="also save the render logs (eval/render_logs)")
+    p.add_argument("--steps", type=int, default=None, help="override the number of steps (quick tests only)")
     args = p.parse_args()
 
     cfg = (plan.reference_config(args.ref, args.algo) if args.ref in plan.REFERENCE_DELTAS
@@ -113,25 +113,25 @@ def main():
     normalize = data_cfg.pop("normalize")
     ds = load_dataset(**data_cfg, normalize=False, verbose=False)
 
-    # Données d'entraînement / d'évaluation selon le mode
+    # Training / evaluation data depending on the mode
     if args.dry_run:
         train, target, label = ds.train, ds.val, "VALIDATION (dry run)"
         csv_path = C.EVAL_DIR / "dry_run_results.csv"
     else:
-        train, target, label = ds.train_full, ds.test, "TEST (évaluation finale)"
+        train, target, label = ds.train_full, ds.test, "TEST (final evaluation)"
         csv_path = C.EVAL_DIR / "evaluation_results.csv"
-    if normalize:  # statistiques calculées uniquement sur les données d'entraînement
+    if normalize:  # statistics computed on the training data only
         norm = Normalizer().fit(train)
         train, target = norm.transform(train), norm.transform(target)
-    assert train.index.max() < target.index.min(), "fuite : entraînement et évaluation se chevauchent"
+    assert train.index.max() < target.index.min(), "leak: training and evaluation overlap"
 
     env_kwargs = dict(cfg["env"])
     positions = env_kwargs.get("positions", C.POSITIONS)
     steps = cfg.get("bc_steps", 20_000) if args.algo == "BC" else cfg["total_steps"]
     steps = args.steps or steps
     print(f"Config {args.ref} / {args.algo} : {json.dumps(cfg, default=str)}")
-    print(f"Entraînement sur {train.index.min():%Y-%m-%d} -> {train.index.max():%Y-%m-%d} "
-          f"({len(train)} h), {len(args.seeds)} seeds, {steps:,} pas chacune")
+    print(f"Training on {train.index.min():%Y-%m-%d} -> {train.index.max():%Y-%m-%d} "
+          f"({len(train)} h), {len(args.seeds)} seeds, {steps:,} steps each")
 
     jobs = [{"algo": args.algo, "seed": s, "train": train, "env_kwargs": env_kwargs,
              "agent_config": agent_config(args.algo, cfg.get(args.algo, {})), "total_steps": steps}
@@ -141,16 +141,16 @@ def main():
     ensemble = EnsembleAgent(agents)
     model_dir = C.MODELS_DIR / ("final_dry_run" if args.dry_run else "final") / f"{args.ref}_{args.algo}"
     ensemble.save(model_dir)
-    print(f"Modèles sauvegardés dans {model_dir.relative_to(ROOT)}")
+    print(f"Models saved in {model_dir.relative_to(ROOT)}")
 
-    # Vérification rapide : l'ensemble recharge bien et choose_action_eval fonctionne
+    # Quick check: the ensemble reloads and choose_action_eval works
     reloaded = EnsembleAgent.load(model_dir, args.algo)
     env_check = make_env(target, positions=positions)
     obs, _ = env_check.reset(seed=0)
     assert reloaded.choose_action_eval(obs) == ensemble.choose_action_eval(obs)
 
-    # Évaluation officielle : env configuré comme le notebook, fonction evaluate_agent inchangée
-    print(f"\n=== Évaluation sur {label} : {target.index.min():%Y-%m-%d} -> {target.index.max():%Y-%m-%d} "
+    # Official evaluation: env configured as in the notebook, evaluate_agent unchanged
+    print(f"\n=== Evaluation on {label}: {target.index.min():%Y-%m-%d} -> {target.index.max():%Y-%m-%d} "
           f"({len(target)} h)")
     C.EVAL_DIR.mkdir(parents=True, exist_ok=True)
     env_eval = make_official_eval_env(target, positions=positions)
@@ -158,16 +158,16 @@ def main():
                              renderer_logs_dir=C.EVAL_DIR / "render_logs")
     print(results.to_string(index=False))
 
-    # Métriques complémentaires (position initiale 0, déterministe) pour les slides
+    # Additional metrics (initial position 0, deterministic) for the slides
     hist = run_episode(ensemble, make_env(target, positions=positions))
     metrics = compute_metrics(hist)
     hist.to_csv(C.EVAL_DIR / ("dry_run_history.csv" if args.dry_run else "final_history.csv"))
     save_json({"ref": args.ref, "algo": args.algo, "seeds": args.seeds, "config": cfg, "metrics": metrics},
               C.EVAL_DIR / ("dry_run_summary.json" if args.dry_run else "final_summary.json"))
-    print(f"\nRendement {metrics['portfolio_return']:+.2%} (marché {metrics['market_return']:+.2%}) | "
+    print(f"\nReturn {metrics['portfolio_return']:+.2%} (market {metrics['market_return']:+.2%}) | "
           f"Sharpe {metrics['sharpe']:.2f} | max drawdown {metrics['max_drawdown']:.1%} | "
           f"trades {metrics['n_trades']} | positions {metrics['position_distribution']}")
-    print(f"Fichier écrit : {csv_path.relative_to(ROOT)}")
+    print(f"File written: {csv_path.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":

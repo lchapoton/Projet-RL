@@ -1,9 +1,9 @@
-"""Évaluation : fonction officielle du notebook + métriques et graphiques maison.
+"""Evaluation: the notebook's official function + our own metrics and plots.
 
-- `evaluate_agent` : COPIE EXACTE du notebook. C'est elle qui produit le CSV
-  à rendre ; ne pas la modifier.
-- `run_episode` / `compute_metrics` / `evaluate` : nos outils pour comparer
-  les modèles sur la validation (Sharpe, drawdown, nombre de trades...).
+- `evaluate_agent`: EXACT COPY of the notebook. It produces the CSV to submit;
+  do not modify it.
+- `run_episode` / `compute_metrics` / `evaluate`: our tools to compare models
+  on validation (Sharpe, drawdown, number of trades...).
 """
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from . import config as C
 
 
 # =============================================================================
-# 1. Fonction officielle (copie exacte du notebook fourni)
+# 1. Official function (exact copy of the provided notebook)
 # =============================================================================
 def evaluate_agent(agent, env, num_episodes=10, max_steps=None, render=False, csv_path="evaluation_results.csv", renderer_logs_dir="render_logs"):
     """
@@ -67,12 +67,12 @@ def evaluate_agent(agent, env, num_episodes=10, max_steps=None, render=False, cs
 
 
 # =============================================================================
-# 2. Nos outils d'analyse
+# 2. Our analysis tools
 # =============================================================================
 def run_episode(agent, env, seed: int | None = None) -> pd.DataFrame:
-    """Joue un épisode complet avec `choose_action_eval` et renvoie l'historique.
+    """Plays one full episode with `choose_action_eval` and returns the history.
 
-    Colonnes : date, close, position, portfolio_valuation, reward.
+    Columns: date, close, position, portfolio_valuation, reward.
     """
     obs, info = env.reset(seed=seed)
     done = truncated = False
@@ -91,7 +91,7 @@ def run_episode(agent, env, seed: int | None = None) -> pd.DataFrame:
 
 
 def compute_metrics(hist: pd.DataFrame) -> dict:
-    """Métriques de performance à partir de l'historique d'un épisode."""
+    """Performance metrics from the history of one episode."""
     value = hist["portfolio_valuation"]
     close = hist["close"]
     log_ret = np.log(value / value.shift(1)).dropna()
@@ -116,21 +116,21 @@ def compute_metrics(hist: pd.DataFrame) -> dict:
         "turnover": float(pos.diff().abs().sum()),
         "total_reward": float(hist["reward"].sum()),
         "steps": len(hist) - 1,
-        # Part du temps passée dans la position la plus fréquente : ≥ 0,95 = agent
-        # « bloqué » sur une position fixe (diagnostic D10), sa décision ne dépend pas du marché.
+        # Share of time spent in the most frequent position: >= 0.95 = agent
+        # "stuck" on a fixed position (diagnosis D10); its decision ignores the market.
         "max_position_share": float(distribution.max()),
         "position_distribution": {float(k): round(float(v), 3) for k, v in distribution.items()},
     }
 
 
 def evaluate(agent, env, seed: int | None = None) -> tuple[dict, pd.DataFrame]:
-    """Raccourci : un épisode -> (métriques, historique)."""
+    """Shortcut: one episode -> (metrics, history)."""
     hist = run_episode(agent, env, seed=seed)
     return compute_metrics(hist), hist
 
 
 def metrics_table(results: dict[str, dict]) -> pd.DataFrame:
-    """{nom: métriques} -> tableau lisible pour comparer plusieurs agents."""
+    """{name: metrics} -> readable table to compare several agents."""
     df = pd.DataFrame(results).T
     order = ["portfolio_return", "market_return", "excess_return", "sharpe",
              "max_drawdown", "n_trades", "turnover", "total_reward", "steps",
@@ -138,34 +138,34 @@ def metrics_table(results: dict[str, dict]) -> pd.DataFrame:
     return df[[c for c in order if c in df.columns]]
 
 
-def plot_equity(histories: dict[str, pd.DataFrame], title: str = "Valeur du portefeuille", ax=None):
-    """Courbes de valeur du portefeuille (base 1) de plusieurs agents + le marché."""
+def plot_equity(histories: dict[str, pd.DataFrame], title: str = "Portfolio value", ax=None):
+    """Portfolio value curves (base 1) of several agents + the market."""
     import matplotlib.pyplot as plt
 
     if ax is None:
         _, ax = plt.subplots(figsize=(11, 4))
     first = next(iter(histories.values()))
     ax.plot(first.index, first["close"] / first["close"].iloc[0],
-            color="black", lw=1.2, ls="--", label="Marché (BTC)")
+            color="black", lw=1.2, ls="--", label="Market (BTC)")
     for name, hist in histories.items():
         v = hist["portfolio_valuation"]
         ax.plot(hist.index, v / v.iloc[0], lw=1.2, label=name)
     ax.axhline(1.0, color="grey", lw=0.6)
     ax.set_title(title)
-    ax.set_ylabel("Valeur (base 1)")
+    ax.set_ylabel("Value (base 1)")
     ax.legend(loc="best", fontsize=9)
     ax.grid(alpha=0.3)
     return ax
 
 
-def plot_positions(hist: pd.DataFrame, title: str = "Positions prises", ax=None):
-    """Prix + positions de l'agent au cours du temps."""
+def plot_positions(hist: pd.DataFrame, title: str = "Positions taken", ax=None):
+    """Price + the agent's positions over time."""
     import matplotlib.pyplot as plt
 
     if ax is None:
         _, ax = plt.subplots(figsize=(11, 3))
     ax.plot(hist.index, hist["close"], color="black", lw=0.8)
-    ax.set_ylabel("Prix BTC")
+    ax.set_ylabel("BTC price")
     ax2 = ax.twinx()
     ax2.step(hist.index, hist["position"], where="post", color="tab:orange", lw=0.8)
     ax2.set_ylabel("Position")

@@ -1,8 +1,8 @@
-"""Deep Q-Network (Sessions 1-2 du cours).
+"""Deep Q-Network (course Sessions 1-2).
 
-Version « vanilla » = la baseline : Q-network MLP, experience replay,
-target network synchronisé périodiquement, ε-greedy avec décroissance linéaire.
-Options pour la phase 4 : `double_dqn` (E10), `prioritized` (PER, E11),
+"Vanilla" version = the baseline: MLP Q-network, experience replay,
+periodically synchronised target network, ε-greedy with linear decay.
+Options for phase 4: `double_dqn` (E10), `prioritized` (PER, E11),
 `hidden` / `dropout` (E14), `gamma` (E9).
 
     agent = DQNAgent(obs_dim, n_actions, DQNConfig(), seed=0)
@@ -24,29 +24,29 @@ from .common import flat_obs, mlp, quick_eval
 
 @dataclass
 class DQNConfig:
-    hidden: tuple = (64, 64)        # taille du Q-network
+    hidden: tuple = (64, 64)        # size of the Q-network
     lr: float = 1e-3                # Adam
     gamma: float = 0.99             # facteur d'actualisation
-    buffer_size: int = 50_000       # taille du replay buffer
+    buffer_size: int = 50_000       # size of the replay buffer
     batch_size: int = 64
-    learning_starts: int = 1_000    # pas aléatoires avant la 1re mise à jour
-    train_freq: int = 1             # une mise à jour tous les `train_freq` pas
-    target_update: int = 1_000      # synchronisation du target network (en mises à jour)
+    learning_starts: int = 1_000    # random steps before the first update
+    train_freq: int = 1             # one update every `train_freq` steps
+    target_update: int = 1_000      # target network sync (in updates)
     eps_start: float = 1.0
     eps_end: float = 0.05
-    eps_fraction: float = 0.5       # part des pas pendant laquelle ε décroît
-    loss: str = "mse"               # "mse" (cours) ou "huber"
+    eps_fraction: float = 0.5       # share of steps during which ε decays
+    loss: str = "mse"               # "mse" (course) or "huber"
     grad_clip: float | None = 10.0
     double_dqn: bool = False        # E10
-    prioritized: bool = False       # E11 : Prioritized Experience Replay (Schaul et al., 2016)
-    per_alpha: float = 0.6          # force de la priorisation (0 = uniforme)
-    per_beta_start: float = 0.4     # correction d'importance, annealée jusqu'à 1
-    per_eps: float = 1e-6           # priorité minimale (aucune transition n'est jamais ignorée)
+    prioritized: bool = False       # E11: Prioritized Experience Replay (Schaul et al., 2016)
+    per_alpha: float = 0.6          # prioritisation strength (0 = uniform)
+    per_beta_start: float = 0.4     # importance correction, annealed to 1
+    per_eps: float = 1e-6           # minimum priority (no transition is ever ignored)
     dropout: float = 0.0            # E14
 
 
 class ReplayBuffer:
-    """Buffer circulaire de transitions (s, a, r, s', done)."""
+    """Circular buffer of transitions (s, a, r, s', done)."""
 
     def __init__(self, size: int, obs_dim: int, rng: np.random.Generator):
         self.size, self.rng = size, rng
@@ -72,12 +72,12 @@ class ReplayBuffer:
 
 
 class PrioritizedReplayBuffer(ReplayBuffer):
-    """Replay buffer priorisé proportionnel (Session 2, E11).
+    """Proportional prioritized replay buffer (Session 2, E11).
 
-    P(i) = p_i^α / Σ p_k^α avec p_i = |TD error| + ε. Un sum-tree permet de tirer
-    et de mettre à jour en O(log N) ; la descente dans l'arbre est vectorisée
-    sur tout le batch. Les poids d'importance w_i = (N·P(i))^-β / max w corrigent
-    le biais introduit par l'échantillonnage non uniforme.
+    P(i) = p_i^α / Σ p_k^α with p_i = |TD error| + ε. A sum-tree samples and
+    updates in O(log N); the tree descent is vectorised over the whole batch.
+    Importance weights w_i = (N·P(i))^-β / max w correct the bias introduced
+    by non-uniform sampling.
     """
 
     def __init__(self, size: int, obs_dim: int, rng: np.random.Generator, alpha: float, eps: float):
@@ -104,7 +104,7 @@ class PrioritizedReplayBuffer(ReplayBuffer):
 
     def sample(self, batch_size: int, beta: float = 0.4):
         total = self.tree[1]
-        # Échantillonnage stratifié : un tirage dans chacun des batch_size segments
+        # Stratified sampling: one draw in each of the batch_size segments
         u = (np.arange(batch_size) + self.rng.random(batch_size)) * total / batch_size
         node = np.ones(batch_size, dtype=np.int64)
         while node[0] < self.cap:
@@ -122,7 +122,7 @@ class PrioritizedReplayBuffer(ReplayBuffer):
     def update_priorities(self, idx: np.ndarray, td_errors: np.ndarray) -> None:
         prio = np.abs(td_errors) + self.eps
         self.max_prio = max(self.max_prio, float(prio.max()))
-        # Si un indice apparaît deux fois dans le batch, la dernière valeur l'emporte.
+        # If an index appears twice in the batch, the last value wins.
         self._set(idx, prio ** self.alpha)
 
 
@@ -144,11 +144,11 @@ class DQNAgent:
     @torch.no_grad()
     def q_values(self, obs) -> np.ndarray:
         x = torch.as_tensor(flat_obs(obs)).unsqueeze(0)
-        self.q.eval()  # désactive le dropout pour agir
+        self.q.eval()  # disable dropout when acting
         return self.q(x).squeeze(0).numpy()
 
     def choose_action_eval(self, state) -> int:
-        """Action greedy (argmax Q), sans exploration. Utilisée par evaluate_agent."""
+        """Greedy action (argmax Q), no exploration. Used by evaluate_agent."""
         return int(np.argmax(self.q_values(state)))
 
     def epsilon(self, step: int, total_steps: int) -> float:
@@ -160,13 +160,13 @@ class DQNAgent:
             return int(self.rng.integers(self.n_actions))
         return self.choose_action_eval(obs)
 
-    # ------------------------------------------------------------------ apprentissage
+    # ------------------------------------------------------------------ learning
     def update(self, batch, weights=None) -> dict:
-        """Une descente de gradient sur un batch. Renvoie aussi les TD errors (pour PER)."""
+        """One gradient step on a batch. Also returns the TD errors (for PER)."""
         o, a, r, o2, d = (torch.as_tensor(x) for x in batch)
         with torch.no_grad():
             if self.cfg.double_dqn:
-                # Double DQN : le réseau online choisit, le target évalue (Session 2)
+                # Double DQN: the online network picks, the target evaluates (Session 2)
                 self.q.eval()
                 a2 = self.q(o2).argmax(dim=1, keepdim=True)
                 q_next = self.q_target(o2).gather(1, a2).squeeze(1)
@@ -192,12 +192,12 @@ class DQNAgent:
 
     def train(self, env, total_steps: int, eval_env=None, eval_every: int = 10_000,
               verbose: bool = True) -> dict[str, pd.DataFrame]:
-        """Entraîne l'agent et renvoie les journaux d'entraînement.
+        """Trains the agent and returns the training logs.
 
-        Renvoie {"episodes": ..., "updates": ..., "evals": ...} :
-        - episodes : reward total, rendement du portefeuille, ε, trades par épisode
-        - updates  : loss et Q moyen (moyennés tous les 1 000 pas)
-        - evals    : rendement sur `eval_env` (validation) tous les `eval_every` pas
+        Returns {"episodes": ..., "updates": ..., "evals": ...}:
+        - episodes: total reward, portfolio return, ε, trades per episode
+        - updates:  loss and mean Q (averaged every 1,000 steps)
+        - evals:    return on `eval_env` (validation) every `eval_every` steps
         """
         cfg = self.cfg
         if cfg.prioritized:
@@ -215,7 +215,7 @@ class DQNAgent:
             action = self.act(obs, eps) if step > cfg.learning_starts else int(self.rng.integers(self.n_actions))
             next_obs, reward, done, truncated, _ = env.step(action)
             next_obs = flat_obs(next_obs)
-            # Seule une vraie fin (faillite) coupe le bootstrap ; la fin des données (truncated) non.
+            # Only a true end (bankruptcy) cuts the bootstrap; the end of the data (truncated) does not.
             buffer.add(obs, action, reward, next_obs, float(done))
             obs, ep_reward = next_obs, ep_reward + reward
 
@@ -248,8 +248,8 @@ class DQNAgent:
                                 "steps": len(values) - 1, "eps": eps, "bankrupt": bool(done)})
                 if verbose:
                     e = ep_logs[-1]
-                    print(f"[DQN seed={self.seed}] ép {ep:3d} | pas {step:>7,} | ε={eps:.2f} | "
-                          f"reward={e['total_reward']:+.3f} | rendement={e['portfolio_return']:+.1%} | trades={e['n_trades']}")
+                    print(f"[DQN seed={self.seed}] ep {ep:3d} | step {step:>7,} | ε={eps:.2f} | "
+                          f"reward={e['total_reward']:+.3f} | return={e['portfolio_return']:+.1%} | trades={e['n_trades']}")
                 obs, _ = env.reset()
                 obs, ep_reward = flat_obs(obs), 0.0
 
@@ -259,7 +259,7 @@ class DQNAgent:
         return {"episodes": pd.DataFrame(ep_logs), "updates": pd.DataFrame(upd_logs),
                 "evals": pd.DataFrame(eval_logs)}
 
-    # ------------------------------------------------------------------ sauvegarde
+    # ------------------------------------------------------------------ saving
     def save(self, path) -> None:
         torch.save({"config": asdict(self.cfg), "obs_dim": self.obs_dim, "n_actions": self.n_actions,
                     "seed": self.seed, "state_dict": self.q.state_dict()}, path)

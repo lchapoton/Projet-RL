@@ -1,4 +1,4 @@
-# Versions du notebook fourni (Python 3.12)
+# Versions from the provided notebook (Python 3.12)
 gym-trading-env==0.3.5
 gymnasium==1.2.1
 numpy==2.2.6
@@ -7,7 +7,7 @@ matplotlib==3.10.7
 certifi==2025.10.5
 pyecharts==2.0.9
 
-# Pour nos agents (phase 2)
+# For our agents (phase 2)
 torch>=2.4
 
 # Notebooks

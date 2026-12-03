@@ -1,24 +1,22 @@
-"""Bonus E15 (Session 6, offline RL) : oracle a posteriori + Behavior Cloning.
+"""Bonus E15 (Session 6, offline RL): hindsight oracle + Behavior Cloning.
 
-Idée : le prix ne dépend pas de nos actions. Sur la période d'ENTRAÎNEMENT, on
-peut donc calculer par programmation dynamique la suite de positions qui aurait
-maximisé le log-rendement, frais compris. Cette suite sert de « démonstrations
-d'expert » :
+Idea: the price does not depend on our actions. On the TRAINING period we can
+therefore compute, by dynamic programming, the sequence of positions that would
+have maximised the log return, fees included. This sequence serves as "expert
+demonstrations":
 
-- BCAgent : classifieur supervisé état -> position de l'oracle (Behavior Cloning) ;
-- PPO pré-entraîné : l'acteur PPO est d'abord ajusté sur l'oracle, puis entraîné
-  normalement par PPO (option `bc_pretrain` de PPOConfig).
+- BCAgent: supervised classifier state -> oracle position (Behavior Cloning);
+- pre-trained PPO: the PPO actor is first fitted on the oracle, then trained
+  normally by PPO (option `bc_pretrain` of PPOConfig).
 
-Les LABELS utilisent le futur (c'est un oracle), mais les FEATURES restent
-causales : l'agent n'apprend qu'à imiter l'oracle à partir de l'information
-disponible au moment de décider. Aucune donnée de validation ou de test n'entre
-dans le calcul de l'oracle.
+The LABELS use the future (it is an oracle), but the FEATURES stay causal: the
+agent only learns to imitate the oracle from the information available when it
+decides. No validation or test data enters the oracle computation.
 
-Lisser l'oracle : avec les vrais frais (0,01 %), l'oracle change de position
-presque toutes les heures pour capter chaque petite variation, ce qui est
-impossible à prédire. `cost_mult` multiplie les frais DANS LE CALCUL DE L'ORACLE
-seulement : un oracle « cher » ne trade que les mouvements assez grands, ce qui
-donne des labels de tendance plus apprenables.
+Smoothing the oracle: with the real fees (0.01%), the oracle changes position
+almost every hour to catch each small move, which is impossible to predict.
+`cost_mult` multiplies the fees IN THE ORACLE COMPUTATION only: an "expensive"
+oracle only trades large enough moves, which gives more learnable trend labels.
 """
 from __future__ import annotations
 
@@ -40,13 +38,13 @@ from .common import flat_obs, mlp, quick_eval
 def oracle_positions(close: np.ndarray, positions: list, fees: float = C.TRADING_FEES,
                      borrow: float = C.BORROW_INTEREST_RATE, cost_mult: float = 1.0,
                      initial_index: int | None = None) -> np.ndarray:
-    """Indices de position optimaux a posteriori, un par pas de décision.
+    """Hindsight-optimal position indices, one per decision step.
 
-    Au pas t, l'agent choisit la position tenue entre close[t] et close[t+1]
-    (même convention que gym-trading-env). Gain en log du pas t pour la position p :
+    At step t, the agent chooses the position held between close[t] and close[t+1]
+    (same convention as gym-trading-env). Log gain of step t for position p:
         log(1 + p (R_t - 1) - borrow · (max(p - 1, 0) + max(-p, 0)))
-    Coût d'un changement p -> q : log(1 - cost_mult · fees · |q - p|).
-    Renvoie un tableau de longueur len(close) - 1.
+    Cost of a change p -> q: log(1 - cost_mult · fees · |q - p|).
+    Returns an array of length len(close) - 1.
     """
     pos = np.asarray(positions, dtype=float)
     K = len(pos)
@@ -56,15 +54,15 @@ def oracle_positions(close: np.ndarray, positions: list, fees: float = C.TRADING
     gain = np.log(np.maximum(1 + np.outer(ratio - 1, pos) - borrow_cost, 1e-12))   # (T, K)
     switch = np.log(np.maximum(1 - cost_mult * fees * np.abs(pos[None, :] - pos[:, None]), 1e-12))  # (K, K)
 
-    value = np.zeros(K)                    # V_{t+1}(position tenue au pas t)
+    value = np.zeros(K)                    # V_{t+1}(position held at step t)
     choice = np.zeros((T, K), dtype=np.int64)
     for t in range(T - 1, -1, -1):
-        # total[p_prev, q] = coût de passer de p_prev à q + gain de q au pas t + futur
+        # total[p_prev, q] = cost of moving from p_prev to q + gain of q at step t + future
         total = switch + (gain[t] + value)[None, :]
         choice[t] = total.argmax(axis=1)
         value = total.max(axis=1)
 
-    start = int(np.argmin(np.abs(pos))) if initial_index is None else initial_index  # hors marché
+    start = int(np.argmin(np.abs(pos))) if initial_index is None else initial_index  # out of the market
     out, prev = np.zeros(T, dtype=np.int64), start
     for t in range(T):
         prev = out[t] = choice[t, prev]
@@ -72,14 +70,14 @@ def oracle_positions(close: np.ndarray, positions: list, fees: float = C.TRADING
 
 
 def oracle_dataset(df: pd.DataFrame, positions: list, cost_mult: float = 1.0):
-    """(observations, actions) pour imiter l'oracle sur `df`.
+    """(observations, actions) to imitate the oracle on `df`.
 
-    On rejoue les actions de l'oracle dans l'env lui-même : les observations sont
-    donc exactement celles que l'agent verra (y compris la « position réelle »,
-    qui dérive avec le prix car l'env ne rééquilibre pas une position tenue).
+    We replay the oracle's actions in the env itself, so the observations are
+    exactly those the agent will see (including the "real position", which
+    drifts with the price because the env does not rebalance a held position).
     """
     from ..envs import make_env
-    # L'env interne ajoute ses colonnes dynamic_feature__* au DataFrame : on les retire.
+    # The inner env adds its dynamic_feature__* columns to the DataFrame: remove them.
     df = df[[c for c in df.columns if not c.startswith("dynamic_feature")]]
     actions = oracle_positions(df["close"].to_numpy(float), positions, cost_mult=cost_mult)
     env = make_env(df, positions=positions)
@@ -111,14 +109,14 @@ class BCConfig:
     batch_size: int = 256
     weight_decay: float = 1e-4
     dropout: float = 0.1
-    cost_mult: float = 20.0          # lissage de l'oracle (voir docstring du module)
-    class_balance: bool = True       # pondère les classes rares (sinon la position majoritaire domine)
+    cost_mult: float = 20.0          # oracle smoothing (see the module docstring)
+    class_balance: bool = True       # weights rare classes (otherwise the majority position dominates)
 
 
 class BCAgent:
-    """Classifieur état -> position de l'oracle. Même interface que DQNAgent / PPOAgent.
+    """Classifier state -> oracle position. Same interface as DQNAgent / PPOAgent.
 
-    `train(env, total_steps)` : total_steps = nombre de mises à jour de gradient.
+    `train(env, total_steps)`: total_steps = number of gradient updates.
     """
     algo = "BC"
 
